@@ -1,0 +1,40 @@
+#!/bin/bash
+# 安装完成后执行：创建运行时目录、写入向导配置、修正属主。
+set -u
+
+APPNAME="${TRIM_APPNAME:-rustdesk-server}"
+APP_DIR="${TRIM_APPDEST:-/var/apps/${APPNAME}/target}"
+ETC_DIR="${TRIM_PKGETC:-/var/apps/${APPNAME}/etc}"
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/${APPNAME}/var}"
+TMP_DIR="${TRIM_PKGTMP:-/var/apps/${APPNAME}/tmp}"
+HOME_DIR="${TRIM_PKGHOME:-${TRIM_PKGVAR:-/var/apps/${APPNAME}/var}/home}"
+SETTINGS="${ETC_DIR}/settings.env"
+OWNER="${TRIM_USERNAME:-rustdesk}:${TRIM_GROUPNAME:-rustdesk}"
+
+sanitize() { printf '%s' "${1:-}" | tr -d '\r\n' | tr -cd 'A-Za-z0-9.:_/ []-' | tr -d ' '; }
+as_bool() {
+    case "$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')" in
+        true|1|yes|y|on) printf 'true' ;;
+        *)               printf 'false' ;;
+    esac
+}
+
+FAILMSG="${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+
+mkdir -p "${VAR_DIR}/data" "${VAR_DIR}/run" "${VAR_DIR}/logs" "${TMP_DIR}" "${HOME_DIR}" 2>/dev/null \
+    || { echo "无法创建应用数据目录 ${VAR_DIR}" > "$FAILMSG"; exit 1; }
+
+{
+    echo "# 由飞牛应用安装向导生成；如需修改请使用「应用设置」中的配置向导"
+    echo "PUBLIC_HOST=$(sanitize "${wizard_public_host:-}")"
+    echo "RELAY_HOST=$(sanitize "${wizard_relay_host:-}")"
+    echo "ALWAYS_RELAY=$(as_bool "${wizard_always_relay:-false}")"
+    echo "IPV6_ENABLE=$(as_bool "${wizard_ipv6_enable:-true}")"
+} > "$SETTINGS" || { echo "无法写入配置文件 ${SETTINGS}" > "$FAILMSG"; exit 1; }
+
+chown -R "$OWNER" "$VAR_DIR" "$ETC_DIR" "$TMP_DIR" "$HOME_DIR" 2>/dev/null || true
+chmod 700 "${VAR_DIR}/data" "${VAR_DIR}/run" 2>/dev/null || true
+chmod 600 "$SETTINGS" 2>/dev/null || true
+
+echo "$(date '+%Y-%m-%d %H:%M:%S') - install_callback: 初始化完成 -> ${VAR_DIR}" >> "${VAR_DIR}/logs/lifecycle.log"
+exit 0

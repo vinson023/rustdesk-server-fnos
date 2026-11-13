@@ -1,0 +1,7 @@
+#!/bin/bash
+# 卸载前执行：先停服务，保证进程不残留。
+set -u
+APPNAME="${TRIM_APPNAME:-rustdesk-server}"
+CMD_DIR="/var/apps/${APPNAME}/cmd"
+[ -x "${CMD_DIR}/main" ] && "${CMD_DIR}/main" stop >/dev/null 2>&1 || true
+exit 0

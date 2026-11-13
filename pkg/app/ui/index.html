@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RustDesk Server</title>
+<style>
+:root{
+  --bg:#f5f6f8; --card:#ffffff; --fg:#1b1e24; --muted:#6b7280; --line:#e5e7eb;
+  --accent:#1677ff; --accent-weak:#e8f1ff; --ok:#16a34a; --bad:#dc2626; --warn:#d97706;
+  --code-bg:#f3f4f6;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#16181d; --card:#1e2127; --fg:#e8eaee; --muted:#9aa1ac; --line:#2c3038;
+         --accent:#4d9bff; --accent-weak:#1c2836; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24;
+         --code-bg:#242830; }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:14px/1.6 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;}
+.wrap{max-width:1080px;margin:0 auto;padding:22px 20px 48px}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+h1{font-size:19px;font-weight:600;margin:0;letter-spacing:.2px}
+.ver{font-size:12px;color:var(--muted)}
+.pills{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;
+  background:var(--card);border:1px solid var(--line);font-size:12px;color:var(--muted)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.dot.on{background:var(--ok)} .dot.off{background:var(--bad)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.card h2{font-size:14px;font-weight:600;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+.card h2 small{font-weight:400;color:var(--muted);font-size:12px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13px}
+.row + .row{border-top:1px dashed var(--line)}
+.row .k{color:var(--muted);white-space:nowrap}
+.row .v{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all;text-align:right}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre{background:var(--code-bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;
+  overflow:auto;font-size:12px;line-height:1.55;margin:8px 0 0;max-height:260px;white-space:pre-wrap;word-break:break-all}
+button{font:inherit;font-size:13px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);
+  background:var(--card);color:var(--fg);cursor:pointer;transition:.15s;
+  flex:none;white-space:nowrap}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{filter:brightness(1.06);color:#fff}
+button:disabled{opacity:.55;cursor:not-allowed}
+.btn-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+input[type=text]{font:inherit;font-size:13px;padding:7px 10px;border-radius:8px;
+  border:1px solid var(--line);background:var(--card);color:var(--fg);width:100%}
+input[type=text]:focus{outline:none;border-color:var(--accent)}
+label.field{display:block;margin-bottom:10px}
+label.field span{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.switch{display:flex;align-items:center;gap:8px;font-size:13px;margin:8px 0;cursor:pointer}
+.switch input{width:15px;height:15px;accent-color:var(--accent)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500;font-size:12px}
+tr:last-child td{border-bottom:none}
+.tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.tabs button{padding:4px 10px;font-size:12px}
+.tabs button.active{background:var(--accent-weak);border-color:var(--accent);color:var(--accent)}
+.hint{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.6}
+.hint.warn{color:var(--warn)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.tag{display:inline-block;padding:1px 7px;border-radius:6px;font-size:11px;
+  background:var(--accent-weak);color:var(--accent)}
+.ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+.ipt{background:var(--code-bg);border:1px solid var(--line);border-radius:6px;
+  padding:7px 10px;font-size:13px;display:flex;justify-content:space-between;
+  align-items:center;gap:10px;margin-bottom:8px}
+.ipt .lbl{display:block;font-size:11px;color:var(--muted);margin-bottom:2px;letter-spacing:.2px}
+.ipt .val{word-break:break-all}
+.keybox{margin-bottom:10px}
+.keybox .k{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.keybox #key{background:var(--code-bg);border:1px solid var(--line);border-radius:6px;
+  padding:7px 9px;font-size:12px;line-height:1.55;word-break:break-all}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line);
+  border-top-color:var(--accent);border-radius:50%;animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#111827;color:#fff;
+  padding:9px 16px;border-radius:8px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:9}
+.toast.show{opacity:.95}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>RustDesk Server</h1>
+    <span class="ver" id="ver"></span>
+    <div class="pills">
+      <span class="pill"><i class="dot" id="d-hbbs"></i>hbbs <em id="s-hbbs" style="font-style:normal"></em></span>
+      <span class="pill"><i class="dot" id="d-hbbr"></i>hbbr <em id="s-hbbr" style="font-style:normal"></em></span>
+      <span class="pill" id="peer-pill">设备 0</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>服务器信息</h2>
+      <div class="keybox"><span class="k">公钥 Key</span><div class="mono" id="key">—</div></div>
+      <div class="row"><span class="k">地址</span><span class="v" id="ep">—</span></div>
+      <div class="row"><span class="k">架构</span><span class="v" id="arch">—</span></div>
+      <div class="btn-row">
+        <button onclick="copyText(document.getElementById('key').textContent,'公钥')">复制公钥</button>
+        <button onclick="loadStatus()">刷新状态</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>客户端配置 <small>填入 RustDesk 客户端</small></h2>
+      <label class="field"><span>服务器地址（默认取当前访问域名，可手动修改）</span>
+        <input type="text" id="addr-input" class="mono" placeholder="例如 nas.example.com" /></label>
+      <div class="tabs" id="host-tabs"></div>
+      <div class="hint warn" id="addr-warn" style="display:none;margin:0 0 8px"></div>
+      <div class="ipt"><div><span class="lbl">ID 服务器</span><span class="mono val" id="c-id">—</span></div>
+        <button onclick="copyText(document.getElementById('c-id').textContent,'ID 服务器')">复制</button></div>
+      <div class="ipt"><div><span class="lbl">中继服务器</span><span class="mono val" id="c-relay">—</span></div>
+        <button onclick="copyText(document.getElementById('c-relay').textContent,'中继服务器')">复制</button></div>
+      <div class="ipt"><div><span class="lbl">Key</span><span class="mono val" id="c-key">—</span></div>
+        <button onclick="copyText(document.getElementById('c-key').textContent,'Key')">复制</button></div>
+      <div class="btn-row">
+        <button class="primary" onclick="saveAddrDefault()">保存为默认地址</button>
+        <button onclick="resetAddr()">恢复当前域名</button>
+      </div>
+      <div class="hint">IP 地址可能随网络变化，建议填写固定域名（飞牛的远程访问域名 / DDNS）。公网使用还需在路由器把 <b>21115-21119 TCP</b> 与 <b>21116 UDP</b> 映射到本机；IPv6 直连通常无需映射，但需放行防火墙。</div>
+    </section>
+
+    <section class="card">
+      <h2>端口连通自检</h2>
+      <label class="field"><span>检测目标地址（留空用内网 IPv4）</span>
+        <input type="text" id="doctor-host" placeholder="例如 rustdesk.example.com" /></label>
+      <div class="btn-row">
+        <button class="primary" id="doctor-btn" onclick="runDoctor()">开始检测</button>
+      </div>
+      <pre id="doctor-out" style="display:none"></pre>
+      <div class="hint" id="doctor-msg"></div>
+    </section>
+
+    <section class="card">
+      <h2>设置</h2>
+      <div class="hint" style="margin:0 0 10px">服务器地址在左上方「客户端配置」中设置，保存后作为默认值。</div>
+      <label class="field"><span>中继地址（可选，留空自动同 ID 服务器）</span>
+        <input type="text" id="set-relay" placeholder="留空即自动" /></label>
+      <label class="switch"><input type="checkbox" id="set-always-relay" />强制所有连接走中继（关闭 P2P）</label>
+      <label class="switch"><input type="checkbox" id="set-ipv6" />展示 IPv6 接入地址</label>
+      <div class="btn-row">
+        <button class="primary" onclick="saveConfig(true)">保存并重启</button>
+        <button onclick="saveConfig(false)">仅保存</button>
+      </div>
+    </section>
+
+    <section class="card" style="grid-column:1/-1">
+      <h2>端口 <small>双栈监听，IPv4 与 IPv6 同时可用</small></h2>
+      <table><thead><tr><th style="width:90px">端口</th><th style="width:100px">协议</th><th>用途</th></tr></thead>
+        <tbody id="port-tbody"></tbody></table>
+    </section>
+
+    <section class="card" style="grid-column:1/-1">
+      <h2>已注册设备 <small id="peer-hint"></small></h2>
+      <table><thead><tr><th style="width:180px">ID</th><th>备注</th><th style="width:170px">首次注册</th></tr></thead>
+        <tbody id="peer-tbody"><tr><td colspan="3" class="hint">加载中…</td></tr></tbody></table>
+    </section>
+
+    <section class="card" style="grid-column:1/-1">
+      <h2>日志</h2>
+      <div class="tabs" id="log-tabs">
+        <button data-log="hbbs" class="active">hbbs</button>
+        <button data-log="hbbr">hbbr</button>
+        <button data-log="ui">管理页</button>
+        <button data-log="lifecycle">生命周期</button>
+        <button data-log="" onclick="loadLogs()">刷新</button>
+      </div>
+      <pre id="log-out">加载中…</pre>
+    </section>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const BASE = (() => {
+  let p = location.pathname.replace(/index\.html$/, '');
+  return p.replace(/\/+$/, '');
+})();
+
+let STATE = null;
+let HOSTS = [];
+let ADDR = '';          // 当前用于生成客户端配置的地址
+let ADDR_MANUAL = false; // 用户手动改过则为 true
+let ACTIVE_LOG = 'hbbs';
+
+function el(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function toast(msg){
+  const t = el('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+function copyText(text, label){
+  if (!text || text === '—') return;
+  const done = () => toast((label || '内容') + '已复制');
+  if (navigator.clipboard && location.protocol !== 'http:') {
+    navigator.clipboard.writeText(text).then(done, () => fallback());
+  } else { fallback(); }
+  function fallback(){
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch(e){ toast('复制失败，请手动选择'); }
+    document.body.removeChild(ta);
+  }
+}
+
+async function api(path, opts){
+  const res = await fetch(BASE + path, Object.assign({headers:{'Content-Type':'application/json'}}, opts || {}));
+  return res.json();
+}
+
+function bareHost(h){
+  h = String(h == null ? '' : h).trim();
+  if (h.charAt(0) === '[' && h.charAt(h.length - 1) === ']') h = h.slice(1, -1);
+  return h;
+}
+
+function loginHost(){
+  return bareHost(location.hostname || '');
+}
+
+function autoAddr(st){
+  return (st && st.settings && st.settings.PUBLIC_HOST ? st.settings.PUBLIC_HOST : '').trim() || loginHost();
+}
+
+function setAddr(value, manual){
+  ADDR = bareHost(value);
+  ADDR_MANUAL = !!manual;
+  if (STATE) { updateClientConfig(STATE); renderChips(STATE); }
+  const inp = el('addr-input');
+  if (inp && inp.value !== ADDR && document.activeElement !== inp) inp.value = ADDR;
+}
+
+function isIpAddr(h){
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.indexOf(':') >= 0;
+}
+
+function updateClientConfig(st){
+  const host = bareHost(ADDR);
+  el('c-id').textContent = host || '—';
+  const relay = (st.settings.RELAY_HOST || '').trim() || host;
+  el('c-relay').textContent = relay || '—';
+  el('c-key').textContent = st.key || '—';
+  el('ep').textContent = host || '—';
+  const warn = el('addr-warn');
+  if (warn) {
+    if (host && isIpAddr(host)) {
+      warn.style.display = 'block';
+      warn.textContent = '当前用的是 IP 地址，网络变动后会失效；建议改成固定域名后再「保存为默认地址」。';
+    } else {
+      warn.style.display = 'none';
+    }
+  }
+}
+
+function renderChips(st){
+  const cur = bareHost(ADDR);
+  const items = [];
+  const lh = loginHost();
+  if (lh) items.push({ label: '当前域名 ' + lh, host: lh });
+  (HOSTS || []).forEach(function (h) {
+    if (h.type === 'public') return;
+    items.push({ label: h.label, host: bareHost(h.host) });
+  });
+  el('host-tabs').innerHTML = items.map(function (it) {
+    return '<button class="' + (it.host === cur ? 'active' : '') + '" data-host="' + esc(it.host) + '">' +
+           esc(it.label) + '</button>';
+  }).join('');
+  el('host-tabs').querySelectorAll('button').forEach(function (b) {
+    b.onclick = function () { setAddr(b.dataset.host, true); };
+  });
+}
+
+function resetAddr(){
+  if (!STATE) return;
+  setAddr(autoAddr(STATE), false);
+  toast('已恢复默认地址');
+}
+
+async function saveAddrDefault(){
+  const v = bareHost(ADDR);
+  if (!v) { toast('请先填写服务器地址'); return; }
+  try {
+    const r = await api('/api/config', { method: 'POST', body: JSON.stringify({ PUBLIC_HOST: v, restart: false }) });
+    toast(r.message || (r.ok ? '已保存为默认地址' : '保存失败'));
+    setTimeout(loadStatus, 400);
+  } catch (e) { toast('保存失败'); }
+}
+
+function fmtDur(ts){
+  if (!ts) return '';
+  const s = Math.max(0, Math.floor(Date.now()/1000) - ts);
+  const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
+  if (d) return d + ' 天 ' + h + ' 小时';
+  if (h) return h + ' 小时 ' + m + ' 分';
+  return Math.max(1, m) + ' 分钟';
+}
+
+function render(){
+  const st = STATE; if (!st) return;
+  el('ver').textContent = 'v' + st.app_version;
+  el('arch').textContent = st.arch || '—';
+
+  const hbbs = st.services.hbbs, hbbr = st.services.hbbr;
+  el('d-hbbs').className = 'dot ' + (hbbs.running ? 'on' : 'off');
+  el('d-hbbr').className = 'dot ' + (hbbr.running ? 'on' : 'off');
+  el('s-hbbs').textContent = hbbs.running ? fmtDur(hbbs.started_at) : '未运行';
+  el('s-hbbr').textContent = hbbr.running ? fmtDur(hbbr.started_at) : '未运行';
+  el('peer-pill').textContent = '设备 ' + st.peers;
+
+  el('key').textContent = st.key || '启动后生成';
+  el('c-key').textContent = st.key || '—';
+
+  HOSTS = st.hosts || [];
+  if (!ADDR_MANUAL || !ADDR) ADDR = autoAddr(st);
+  const inp = el('addr-input');
+  if (inp && document.activeElement !== inp) inp.value = ADDR;
+  updateClientConfig(st);
+  renderChips(st);
+
+  el('port-tbody').innerHTML = (st.ports || []).map(p =>
+    '<tr><td class="mono">' + esc(p.port) + '</td><td><span class="tag">' + esc(p.proto) +
+    '</span></td><td>' + esc(p.desc) + '</td></tr>').join('');
+
+  el('set-relay').value = st.settings.RELAY_HOST || '';
+  el('set-always-relay').checked = !!st.settings.ALWAYS_RELAY;
+  el('set-ipv6').checked = !!st.settings.IPV6_ENABLE;
+}
+
+async function loadStatus(){
+  try { STATE = await api('/api/status'); render(); }
+  catch (e) { toast('状态读取失败'); }
+}
+
+async function loadPeers(){
+  try {
+    const r = await api('/api/peers');
+    const rows = r.peers || [];
+    el('peer-hint').textContent = rows.length ? ('共 ' + rows.length + ' 台') : '';
+    el('peer-tbody').innerHTML = rows.length
+      ? rows.map(p => '<tr><td class="mono">' + esc(p.id) + '</td><td>' + esc(p.note || '') +
+          '</td><td>' + esc(p.created_at_text || '') + '</td></tr>').join('')
+      : '<tr><td colspan="3" class="hint">还没有设备注册。用客户端连接一次后这里会显示。</td></tr>';
+  } catch (e) {
+    el('peer-tbody').innerHTML = '<tr><td colspan="3" class="hint">读取失败</td></tr>';
+  }
+}
+
+function defaultDoctorHost(){
+  if (ADDR) return ADDR;
+  const v4 = HOSTS.find(function (h) { return h.type === 'ipv4'; });
+  return (v4 || HOSTS[0] || {}).host || '';
+}
+
+async function runDoctor(){
+  const btn = el('doctor-btn'); const out = el('doctor-out'); const msg = el('doctor-msg');
+  let host = el('doctor-host').value.trim() || defaultDoctorHost();
+  host = host.replace(/^\[|\]$/g, '');
+  if (!host) { toast('请填写检测地址'); return; }
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 检测中';
+  msg.textContent = '正在探测 ' + host + ' 的 21115-21119 端口，最多 45 秒…';
+  try {
+    const r = await api('/api/doctor', {method:'POST', body: JSON.stringify({host})});
+    out.style.display = 'block';
+    out.textContent = (r.lines || []).join('\n') || (r.message || '无输出');
+    msg.innerHTML = r.ok ? '<span class="ok">' + esc(r.message) + '</span>'
+                         : '<span class="bad">' + esc(r.message || '检测失败') + '</span>';
+  } catch (e) {
+    msg.innerHTML = '<span class="bad">检测请求失败</span>';
+  } finally {
+    btn.disabled = false; btn.textContent = '开始检测';
+  }
+}
+
+async function saveConfig(restart){
+  const body = {
+    PUBLIC_HOST: bareHost(ADDR),
+    RELAY_HOST: el('set-relay').value.trim(),
+    ALWAYS_RELAY: el('set-always-relay').checked,
+    IPV6_ENABLE: el('set-ipv6').checked,
+    restart: !!restart
+  };
+  try {
+    const r = await api('/api/config', {method:'POST', body: JSON.stringify(body)});
+    toast(r.message || (r.ok ? '已保存' : '保存失败'));
+    setTimeout(loadStatus, restart ? 2500 : 300);
+  } catch (e) { toast('保存失败'); }
+}
+
+async function loadLogs(){
+  if (!ACTIVE_LOG) return;
+  try {
+    const r = await api('/api/logs?name=' + encodeURIComponent(ACTIVE_LOG) + '&lines=200');
+    el('log-out').textContent = r.content || '（暂无日志）';
+    el('log-out').scrollTop = el('log-out').scrollHeight;
+  } catch (e) { el('log-out').textContent = '读取失败'; }
+}
+
+el('addr-input').addEventListener('input', function () {
+  setAddr(this.value, true);
+});
+
+document.querySelectorAll('#log-tabs button[data-log]').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('#log-tabs button[data-log]').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); ACTIVE_LOG = b.dataset.log; loadLogs();
+  };
+});
+
+loadStatus().then(() => { loadPeers(); loadLogs(); });
+setInterval(() => { loadStatus(); }, 10000);
+</script>
+</body>
+</html>

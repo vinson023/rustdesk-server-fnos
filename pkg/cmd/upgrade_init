@@ -1,0 +1,7 @@
+#!/bin/bash
+# 升级前执行：停止正在运行的服务，避免二进制被占用、数据被写坏。
+set -u
+APPNAME="${TRIM_APPNAME:-rustdesk-server}"
+CMD_DIR="/var/apps/${APPNAME}/cmd"
+[ -x "${CMD_DIR}/main" ] && "${CMD_DIR}/main" stop >/dev/null 2>&1 || true
+exit 0

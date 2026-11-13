@@ -1,0 +1,10 @@
+#!/bin/bash
+# 卸载清理后执行：保留用户数据（密钥 / 设备库），便于重装后客户端无需重新配置。
+# 如需彻底清除，请手动删除应用数据目录下的 data 目录。
+set -u
+APPNAME="${TRIM_APPNAME:-rustdesk-server}"
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/${APPNAME}/var}"
+rm -f "${VAR_DIR}/run/"*.pid 2>/dev/null || true
+echo "RustDesk Server 已卸载。服务器密钥与设备库仍保留在 ${VAR_DIR}/data。" \
+    > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
+exit 0

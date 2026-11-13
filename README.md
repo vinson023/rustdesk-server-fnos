@@ -1,0 +1,181 @@
+# RustDesk Server for 飞牛 fnOS（Native FPK）
+
+把 [rustdesk-server](https://github.com/rustdesk/rustdesk-server) 的官方 OSS 版
+（`hbbs` + `hbbr`）封装成飞牛 fnOS 原生应用，**IPv4 / IPv6 双栈**监听，
+并补上 OSS 版缺失的管理页。
+
+- 应用包名：`rustdesk-server`
+- 上游版本：`1.1.16`（官方静态二进制，未修改、未重编译）
+- 架构：`x86`（amd64）× `arm`（arm64 + armv7）
+- 权限：`run-as=package`，专用用户 `rustdesk`，**不需要 root**
+- 入口：统一网关 `/app/rustdesk-server`（复用 NAS 域名 + 登录态）
+
+![管理页](docs/images/ui-domain.png)
+
+<sub>管理页：服务状态、公钥、客户端配置、端口自检、设备列表与日志（截图中的地址与公钥均为占位值）</sub>
+
+---
+
+## 一、双栈是怎么做的
+
+| 层次 | 实现方式 | 说明 |
+|---|---|---|
+| hbbs / hbbr 监听 | 上游默认绑定 `::` 通配 | 系统 `net.ipv6.bindv6only=0` 时自动同时接受 IPv4，实测 21115–21119 全端口 v4/v6 均可连 |
+| 中继地址 | **默认不传 `-r`** | 客户端按「自己连上的 ID 服务器地址 + 21117」推导中继，天然跟随 v4/v6，避免中继写成单一栈导致另一栈不通 |
+| 管理页入口 | 统一网关（Unix Socket） | 用户用哪个协议访问 NAS，页面就走哪个协议，无栈依赖 |
+| 地址展示 | `ip -o addr show scope global` | 同时枚举 IPv4 与 IPv6（跳过 docker/br-/veth 等虚接口），管理页可切换复制 |
+| 端口预检 | `ss -H -tln` / `-uln` | 一次检查同时覆盖 v4 与 v6 监听，任一栈被占用即判定冲突 |
+| 连通自检 | `rustdesk-utils doctor <host>` | 自动识别目标地址是 v4 还是 v6，逐端口返回可达性 |
+
+> 只有在「ID 服务器与中继不在同一地址」时，才通过向导填写 `RELAY_HOST`（可填域名或 IPv6 字面量）。
+
+## 二、端口
+
+| 端口 | 协议 | 用途 |
+|---|---|---|
+| 21115 | TCP | NAT 类型检测（hbbs 的 PORT-1） |
+| 21116 | TCP + **UDP** | ID 注册 / 心跳 / UDP 打洞（hbbs 主端口） |
+| 21117 | TCP | 中继（hbbr 主端口） |
+| 21118 | TCP | hbbs WebSocket |
+| 21119 | TCP | hbbr WebSocket |
+
+- 21114 是 **Pro 版**控制台端口，开源版不监听，管理页自检会自动忽略并提示。
+- 公网使用需在路由器 / 防火墙放行：`21115-21119 TCP` + `21116 UDP`。
+
+## 三、安装
+
+到 [Releases](../../releases) 下载与设备架构匹配的安装包：
+**x86 设备** → `rustdesk-server-x86.fpk`；**ARM 设备** → `rustdesk-server-arm.fpk`（内含 arm64 与 armv7，运行时自动选择）。
+
+### 方式 A：应用中心手动安装
+
+打开飞牛「应用中心 → 手动安装」，选择 `.fpk` 文件。安装向导里可以填写对外访问地址
+（不确定可留空，装完在管理页里改），完成后从桌面图标进入。
+
+### 方式 B：命令行安装
+
+```bash
+# config.env 可省略，省略时使用安装向导的默认值
+cat > config.env <<'EOF'
+wizard_public_host=
+wizard_ipv6_enable=true
+wizard_relay_host=
+wizard_always_relay=false
+EOF
+
+appcenter-cli install-fpk rustdesk-server-x86.fpk --env config.env
+appcenter-cli start rustdesk-server
+appcenter-cli list | grep rustdesk
+```
+
+### 安装之后
+
+1. 打开桌面图标 → 管理页，复制「服务器地址 / 中继服务器 / Key」填到 RustDesk 客户端；
+2. 只在局域网用：直接填管理页给出的内网地址即可；
+3. 要公网用：在路由器 / 防火墙放行 `21115-21119 TCP` 与 `21116 UDP`，并在管理页把服务器地址设成你的固定域名；
+4. 卸载会保留 `@appdata` 下的密钥与设备库，重装后客户端无需重新配置。
+
+## 四、目录结构
+
+```
+rustdesk-server-fpk/
+├── pkg/                     # fnpack 工程源（不含二进制）
+│   ├── manifest             # platform 由构建脚本改写
+│   ├── ICON.PNG / ICON_256.PNG
+│   ├── LICENSE              # AGPL-3.0 全文
+│   ├── config/{privilege,resource}
+│   ├── cmd/                 # 9 个生命周期脚本
+│   ├── wizard/{install,config}
+│   └── app/
+│       ├── ui/{config,index.html,images/}
+│       └── server/ui_server.py
+├── vendor/{amd64,arm64,armv7}/   # 官方二进制（fetch_bins.py 下载）
+├── scripts/
+│   ├── fetch_bins.py        # 下载官方 Release
+│   ├── build.py             # 组装 build/x86 与 build/arm
+│   ├── deploy.py            # 打包 + 上传 + 安装到测试设备
+│   ├── make_icons.py        # 生成图标
+│   └── mock_render.py       # 用真实数据渲染管理页做 UI 校验
+├── docs/
+│   ├── feasibility-zh.md    # 可行性分析与实测记录
+│   └── images/              # 管理页截图
+├── build/                   # 组装产物（fnpack 工程目录，不入库）
+└── dist/                    # 最终 .fpk（不入库，见 Releases）
+```
+
+安装后运行时布局：
+
+```
+/var/apps/rustdesk-server/
+├── target/                  -> /vol1/@appcenter/rustdesk-server
+│   ├── server/{bin/{amd64|arm64|armv7}/,ui_server.py}
+│   ├── ui/{config,index.html,images/}
+│   └── app.sock             # 网关 Socket
+├── etc/settings.env         # 向导写入的配置
+└── var/{data,logs,run}      # data: 密钥 + 设备库（升级/重装不丢）
+```
+
+## 五、常用命令
+
+```bash
+# 1. 拉取官方二进制（amd64 + arm64 + armv7）
+python scripts/fetch_bins.py
+
+# 2. 组装两个架构的 fnpack 工程
+python scripts/build.py --arch all
+
+# 3. 在装有 fnpack 的机器上打包
+fnpack build --directory build/x86     # -> rustdesk-server.fpk
+fnpack build --directory build/arm
+
+# 4. 一键部署到测试设备（需本机能 ssh 到设备）
+export NAS_HOST=192.168.1.10      # 换成你的飞牛设备地址
+export NAS_USER=root
+export NAS_PASS=your-password     # 用 OpenSSH + 公钥登录时可省略
+python scripts/deploy.py --arch x86
+```
+
+设备端操作：
+
+```bash
+appcenter-cli install-fpk rustdesk-server.fpk --env config.env
+appcenter-cli start rustdesk-server
+appcenter-cli list | grep rustdesk
+```
+
+## 六、管理页
+
+统一网关入口：`https://<nas>/app/rustdesk-server`（仅管理员可见）
+
+- 服务状态（hbbs / hbbr 运行时长、版本）
+- 服务器公钥（一键复制）
+- **服务器地址**：默认取「当前访问的域名」（即你在浏览器里登录 NAS 用的地址），
+  也可手动改成任意域名/IP；改动后可「保存为默认地址」写入 `PUBLIC_HOST`，
+  下次打开自动用它。下方 chips 可一键切到 IPv4 / IPv6。
+  用 IP 访问时会给出橙色提示，提醒 IP 会变、建议换固定域名。
+- 客户端配置三件套：ID 服务器 / 中继服务器 / Key，随上面的地址实时联动，可逐个复制
+- 端口连通自检（`rustdesk-utils doctor`，21114 自动忽略）
+- 已注册设备列表（读 `db_v2.sqlite3` 的 `peer` 表）
+- 日志查看（hbbs / hbbr / 管理页 / 生命周期）
+- 设置：中继地址、强制中继、是否展示 IPv6（对外地址已上移到「客户端配置」）
+- 启动 / 停止 / 重启（写操作需网关注入的 `X-Trim-Isadmin: true`）
+
+后端只依赖 Python 标准库，通过 Unix Socket 提供服务，
+并校验网关注入的 `X-Trim-Userid` / `X-Trim-Isadmin` / `X-Trim-Username`。
+
+## 七、已知限制
+
+1. **应用中心不覆盖同名同版本文件**：`appcenter-cli install-fpk` 对已安装的同名应用
+   不会替换 `target/` 下的文件。开发迭代请用「卸载 → 安装」（`deploy.py` 已内置），
+   `@appdata` 下的密钥与设备库会保留。
+2. **ARM 未做真机运行验证**：本环境无 ARM 设备、Docker 也未注册 binfmt，仅校验了
+   ELF 架构（aarch64 / armhf，均静态链接）与包结构。首次上 ARM 机型请按「验收清单」跑一遍。
+3. **网关最终访问需登录态**：`/app/rustdesk-server` 由飞牛网关鉴权，命令行无法伪造
+   token，需在浏览器中登录 NAS 后点桌面图标验证。
+4. **21114 端口**：Pro 版专用，开源版不监听，自检会显示 ERROR 但已排除在判定外。
+
+## 八、许可证
+
+上游 `hbbs` / `hbbr` / `rustdesk-utils` 为 **AGPL-3.0**，本包原样分发官方二进制，
+`pkg/LICENSE` 为 AGPL-3.0 全文。封装脚本与管理页同样以 AGPL-3.0 提供；
+修改后再分发时请一并公开源码。

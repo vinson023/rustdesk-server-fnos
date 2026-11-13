@@ -1,0 +1,6 @@
+#!/bin/bash
+# 安装文件落地前执行：仅做环境预检，不修改文件系统。
+set -u
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') - install_init: $*"; }
+log "appname=${TRIM_APPNAME:-} version=${TRIM_APPVER:-} arch=$(uname -m)"
+exit 0

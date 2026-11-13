@@ -1,0 +1,23 @@
+{
+    ".url": {
+        "rustdesk-server.main": {
+            "title": "RustDesk Server",
+            "desc": "自建远程桌面 ID / 中继服务器",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "",
+            "gatewayPrefix": "/app/rustdesk-server",
+            "gatewaySocket": "app.sock",
+            "url": "/app/rustdesk-server",
+            "width": 1180,
+            "height": 800,
+            "allUsers": false,
+            "control": {
+                "accessPerm": "readonly",
+                "fullUrlPerm": "readonly",
+                "portPerm": "hidden",
+                "pathPerm": "hidden"
+            }
+        }
+    }
+}

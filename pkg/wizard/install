@@ -1,0 +1,56 @@
+[
+  {
+    "stepTitle": "服务器信息",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "RustDesk Server 会以 IPv4 / IPv6 双栈方式监听 21115-21119 端口。内网使用可留空下方地址；公网使用请填写域名或公网 IP，并记得在路由器 / 防火墙放行对应端口。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_public_host",
+        "label": "对外访问地址（可选）",
+        "initValue": "",
+        "rules": [
+          {
+            "pattern": "^[A-Za-z0-9.:\\[\\]_-]*$",
+            "message": "只能填写域名、IPv4 或 IPv6 地址"
+          }
+        ]
+      },
+      {
+        "type": "switch",
+        "field": "wizard_ipv6_enable",
+        "label": "在管理页同时展示 IPv6 接入地址",
+        "initValue": "true"
+      }
+    ]
+  },
+  {
+    "stepTitle": "连接策略",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "中继地址留空时，客户端会自动使用它所连接的 ID 服务器地址 + 21117 端口，这是双栈环境下最稳妥的默认值。只有当 ID 服务器与中继分布在不同地址时才需要填写。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_relay_host",
+        "label": "中继地址（可选，留空自动）",
+        "initValue": "",
+        "rules": [
+          {
+            "pattern": "^[A-Za-z0-9.:\\[\\]_-]*$",
+            "message": "只能填写域名、IPv4 或 IPv6 地址"
+          }
+        ]
+      },
+      {
+        "type": "switch",
+        "field": "wizard_always_relay",
+        "label": "强制所有连接走中继（关闭 P2P 直连）",
+        "initValue": "false"
+      }
+    ]
+  }
+]

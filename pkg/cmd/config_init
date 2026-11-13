@@ -1,0 +1,4 @@
+#!/bin/bash
+# 配置变更前执行：不做处理，配置项在 config_callback 中统一落盘并重启服务。
+set -u
+exit 0

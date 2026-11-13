@@ -1,0 +1,22 @@
+#!/bin/bash
+# 升级完成后执行：修正属主与权限。密钥（id_ed25519）与设备库（db_v2.sqlite3）
+# 位于 ${TRIM_PKGVAR}/data，升级不会覆盖，无需迁移。
+set -u
+
+APPNAME="${TRIM_APPNAME:-rustdesk-server}"
+APP_DIR="${TRIM_APPDEST:-/var/apps/${APPNAME}/target}"
+ETC_DIR="${TRIM_PKGETC:-/var/apps/${APPNAME}/etc}"
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/${APPNAME}/var}"
+TMP_DIR="${TRIM_PKGTMP:-/var/apps/${APPNAME}/tmp}"
+HOME_DIR="${TRIM_PKGHOME:-${TRIM_PKGVAR:-/var/apps/${APPNAME}/var}/home}"
+OWNER="${TRIM_USERNAME:-rustdesk}:${TRIM_GROUPNAME:-rustdesk}"
+
+mkdir -p "${VAR_DIR}/data" "${VAR_DIR}/run" "${VAR_DIR}/logs" "${HOME_DIR}" 2>/dev/null || true
+[ -f "${ETC_DIR}/settings.env" ] || touch "${ETC_DIR}/settings.env" 2>/dev/null || true
+chown -R "$OWNER" "$VAR_DIR" "$ETC_DIR" "$TMP_DIR" "$HOME_DIR" 2>/dev/null || true
+chmod 700 "${VAR_DIR}/data" "${VAR_DIR}/run" 2>/dev/null || true
+chmod 600 "${ETC_DIR}/settings.env" 2>/dev/null || true
+
+echo "$(date '+%Y-%m-%d %H:%M:%S') - upgrade_callback: ${TRIM_OLD_APPVER:-?} -> ${TRIM_APPVER:-?}" \
+    >> "${VAR_DIR}/logs/lifecycle.log"
+exit 0

@@ -1,0 +1,39 @@
+#!/bin/bash
+# 配置变更后执行：写入 settings.env，并在服务运行中时重启使新配置生效。
+set -u
+
+APPNAME="${TRIM_APPNAME:-rustdesk-server}"
+APP_DIR="${TRIM_APPDEST:-/var/apps/${APPNAME}/target}"
+ETC_DIR="${TRIM_PKGETC:-/var/apps/${APPNAME}/etc}"
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/${APPNAME}/var}"
+SETTINGS="${ETC_DIR}/settings.env"
+CMD_DIR="/var/apps/${APPNAME}/cmd"
+
+sanitize() { printf '%s' "${1:-}" | tr -d '\r\n' | tr -cd 'A-Za-z0-9.:_/ []-' | tr -d ' '; }
+as_bool() {
+    case "$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')" in
+        true|1|yes|y|on) printf 'true' ;;
+        *)               printf 'false' ;;
+    esac
+}
+
+mkdir -p "$ETC_DIR" 2>/dev/null || true
+{
+    echo "# 由飞牛应用配置向导生成；如需修改请使用「应用设置」中的配置向导"
+    echo "PUBLIC_HOST=$(sanitize "${wizard_public_host:-}")"
+    echo "RELAY_HOST=$(sanitize "${wizard_relay_host:-}")"
+    echo "ALWAYS_RELAY=$(as_bool "${wizard_always_relay:-false}")"
+    echo "IPV6_ENABLE=$(as_bool "${wizard_ipv6_enable:-true}")"
+} > "$SETTINGS" 2>/dev/null || {
+    echo "无法写入配置文件 ${SETTINGS}" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+    exit 1
+}
+
+if [ -x "${CMD_DIR}/main" ]; then
+    if "${CMD_DIR}/main" status >/dev/null 2>&1; then
+        "${CMD_DIR}/main" restart >/dev/null 2>&1 || true
+    fi
+fi
+
+echo "$(date '+%Y-%m-%d %H:%M:%S') - config_callback: 配置已更新" >> "${VAR_DIR}/logs/lifecycle.log" 2>/dev/null
+exit 0

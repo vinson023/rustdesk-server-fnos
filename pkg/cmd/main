@@ -1,0 +1,293 @@
+#!/bin/bash
+# RustDesk Server for fnOS - lifecycle controller.
+# 以 package 用户运行，不申请 root；密钥与设备库落在 TRIM_PKGVAR/data。
+set -u
+
+APPNAME="${TRIM_APPNAME:-rustdesk-server}"
+APP_DIR="${TRIM_APPDEST:-/var/apps/${APPNAME}/target}"
+ETC_DIR="${TRIM_PKGETC:-/var/apps/${APPNAME}/etc}"
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/${APPNAME}/var}"
+TMP_DIR="${TRIM_PKGTMP:-/var/apps/${APPNAME}/tmp}"
+
+HOME_DIR="${TRIM_PKGHOME:-${VAR_DIR}/home}"
+DATA_DIR="${VAR_DIR}/data"
+RUN_DIR="${VAR_DIR}/run"
+LOG_DIR="${VAR_DIR}/logs"
+SETTINGS="${ETC_DIR}/settings.env"
+SOCKET="${APP_DIR}/app.sock"
+UI_PREFIX="/app/rustdesk-server"
+
+HBBS_PORT=21116
+HBBR_PORT=21117
+PORT_LIST_TCP="21115 21116 21117 21118 21119"
+
+# ---------- defaults ----------
+PUBLIC_HOST=""
+IPV6_ENABLE="true"
+RELAY_HOST=""
+ALWAYS_RELAY="false"
+
+[ -f "$SETTINGS" ] && . "$SETTINGS" 2>/dev/null || true
+
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $*" >> "${LOG_DIR}/lifecycle.log" 2>/dev/null; }
+
+fail() {
+    printf '%s\n' "$*" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+    log "ERROR: $*"
+    exit 1
+}
+
+ensure_dirs() {
+    mkdir -p "$DATA_DIR" "$RUN_DIR" "$LOG_DIR" "$TMP_DIR" "$HOME_DIR" 2>/dev/null
+    # hbbs 会尝试在 $HOME 下写配置缓存，HOME 不可写时会报 Failed to create directory
+    [ -w "$HOME_DIR" ] || HOME_DIR="$VAR_DIR"
+    export HOME="$HOME_DIR"
+}
+
+# ---------- 架构选择（双架构包内可能同时存在多套二进制） ----------
+BIN_ARCH=""
+BIN_DIR=""
+
+detect_arch() {
+    local m
+    m="$(uname -m 2>/dev/null || echo unknown)"
+    case "$m" in
+        x86_64|amd64)        BIN_ARCH="amd64" ;;
+        aarch64|arm64)       BIN_ARCH="arm64" ;;
+        armv7l|armv7|armhf)  BIN_ARCH="armv7" ;;
+        i386|i686)           BIN_ARCH="i386"  ;;
+        *)                   BIN_ARCH="" ;;
+    esac
+    if [ -n "$BIN_ARCH" ] && [ -x "${APP_DIR}/server/bin/${BIN_ARCH}/hbbs" ]; then
+        BIN_DIR="${APP_DIR}/server/bin/${BIN_ARCH}"
+        return 0
+    fi
+    # 兜底：包内若只有一个架构目录，直接用它
+    local d count=0 found=""
+    for d in "${APP_DIR}"/server/bin/*/; do
+        [ -f "${d}hbbs" ] || continue
+        count=$((count + 1))
+        found="$d"
+    done
+    if [ "$count" -eq 1 ]; then
+        BIN_DIR="${found%/}"
+        return 0
+    fi
+    return 1
+}
+
+# ---------- 端口检查（同时覆盖 IPv4 与 IPv6 监听） ----------
+port_busy() {
+    local port="$1" proto="${2:-tcp}" out
+    if [ "$proto" = "udp" ]; then
+        out="$(ss -H -uln 2>/dev/null)"
+    else
+        out="$(ss -H -tln 2>/dev/null)"
+    fi
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out" | awk -v p=":${port}" '
+        { if (substr($4, length($4) - length(p) + 1) == p) f = 1 }
+        END { exit(f ? 0 : 1) }'
+}
+
+preflight_ports() {
+    local p busy="" port_owner
+    for p in $PORT_LIST_TCP; do
+        if port_busy "$p" tcp; then
+            port_owner="$(ss -H -tlnp 2>/dev/null | awk -v p=":${p}" '
+                {
+                    if (substr($4, length($4) - length(p) + 1) != p) next
+                    if (match($0, /"[^"]+"/)) print substr($0, RSTART + 1, RLENGTH - 2)
+                }' | head -n 1)"
+            [ -n "$port_owner" ] && busy="${busy}TCP ${p}（${port_owner}）  " || busy="${busy}TCP ${p}  "
+        fi
+    done
+    if port_busy "$HBBS_PORT" udp; then
+        busy="${busy}UDP ${HBBS_PORT}  "
+    fi
+    [ -z "$busy" ] && return 0
+    fail "端口被占用，RustDesk Server 无法启动：${busy}
+请在「系统设置 - 网络」或占用该端口的应用中释放 21115-21119（TCP）与 21116（UDP）后重试。"
+}
+
+# ---------- 进程状态 ----------
+read_pid() {
+    local f="${RUN_DIR}/$1.pid"
+    [ -f "$f" ] || return 1
+    local pid
+    pid="$(head -n 1 "$f" 2>/dev/null | tr -d '[:space:]')"
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    printf '%s' "$pid"
+}
+
+core_running() {
+    read_pid hbbs >/dev/null && read_pid hbbr >/dev/null
+}
+
+ui_running() {
+    read_pid ui >/dev/null && [ -S "$SOCKET" ]
+}
+
+# ---------- 启动 ----------
+find_python() {
+    local p
+    for p in /var/apps/python312/target/bin/python3 \
+             "${APP_DIR}/../python312/target/bin/python3" \
+             /usr/bin/python3 \
+             /usr/local/bin/python3; do
+        [ -x "$p" ] && { printf '%s' "$p"; return 0; }
+    done
+    return 1
+}
+
+rotate_log() {
+    local f="$1" max=$((8 * 1024 * 1024))
+    [ -f "$f" ] || return 0
+    local size
+    size=$(wc -c < "$f" 2>/dev/null || echo 0)
+    if [ "${size:-0}" -gt "$max" ]; then
+        tail -c 1048576 "$f" > "${f}.tmp" 2>/dev/null && mv -f "${f}.tmp" "$f"
+    fi
+}
+
+start_ui() {
+    ui_running && return 0
+    local py
+    py="$(find_python)" || fail "找不到可用的 Python 运行时，无法启动管理页。请确认 python312 应用已安装。"
+    rm -f "$SOCKET"
+    nohup "$py" "${APP_DIR}/server/ui_server.py" \
+        --socket "$SOCKET" \
+        --prefix "$UI_PREFIX" \
+        --app-dir "$APP_DIR" \
+        --var-dir "$VAR_DIR" \
+        --etc-dir "$ETC_DIR" \
+        --bin-dir "$BIN_DIR" \
+        --cmd-script "/var/apps/${APPNAME}/cmd/main" \
+        >> "${LOG_DIR}/ui.log" 2>&1 &
+    echo $! > "${RUN_DIR}/ui.pid"
+    # 等待 socket 就绪，避免应用中心把「刚启动」误判为启动失败
+    local i=0
+    while [ "$i" -lt 50 ]; do
+        if [ -S "$SOCKET" ] && read_pid ui >/dev/null; then
+            log "管理页已启动 (pid $(cat "${RUN_DIR}/ui.pid" 2>/dev/null))"
+            return 0
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+    fail "管理页启动失败，日志尾部：
+$(tail -n 10 "${LOG_DIR}/ui.log" 2>/dev/null)"
+}
+
+start_app() {
+    if core_running; then
+        start_ui
+        return 0
+    fi
+    ensure_dirs
+    detect_arch || fail "当前 CPU 架构（$(uname -m)）没有对应的 hbbs/hbbr 可执行文件，请安装匹配架构的应用包。"
+
+    preflight_ports
+    rotate_log "${LOG_DIR}/hbbs.log"
+    rotate_log "${LOG_DIR}/hbbr.log"
+    rotate_log "${LOG_DIR}/ui.log"
+
+    local relay_args=""
+    [ -n "$RELAY_HOST" ] && relay_args="-r ${RELAY_HOST}:${HBBR_PORT}"
+
+    log "启动 hbbr (${BIN_DIR}/hbbr, 端口 ${HBBR_PORT})"
+    cd "$DATA_DIR" || fail "无法进入数据目录 ${DATA_DIR}"
+    nohup "${BIN_DIR}/hbbr" -p "$HBBR_PORT" >> "${LOG_DIR}/hbbr.log" 2>&1 &
+    echo $! > "${RUN_DIR}/hbbr.pid"
+
+    log "启动 hbbs (${BIN_DIR}/hbbs, 端口 ${HBBS_PORT})"
+    if [ -n "$relay_args" ]; then
+        ALWAYS_USE_RELAY="$ALWAYS_RELAY" nohup "${BIN_DIR}/hbbs" -p "$HBBS_PORT" $relay_args >> "${LOG_DIR}/hbbs.log" 2>&1 &
+    else
+        ALWAYS_USE_RELAY="$ALWAYS_RELAY" nohup "${BIN_DIR}/hbbs" -p "$HBBS_PORT" >> "${LOG_DIR}/hbbs.log" 2>&1 &
+    fi
+    echo $! > "${RUN_DIR}/hbbs.pid"
+
+    # 给进程 2 秒完成 socket 绑定
+    local i=0
+    while [ "$i" -lt 10 ]; do
+        if ! read_pid hbbs >/dev/null || ! read_pid hbbr >/dev/null; then
+            break
+        fi
+        sleep 0.2
+        i=$((i + 1))
+    done
+
+    if ! read_pid hbbs >/dev/null; then
+        fail "hbbs 启动失败，日志尾部：
+$(tail -n 8 "${LOG_DIR}/hbbs.log" 2>/dev/null)"
+    fi
+    if ! read_pid hbbr >/dev/null; then
+        fail "hbbr 启动失败，日志尾部：
+$(tail -n 8 "${LOG_DIR}/hbbr.log" 2>/dev/null)"
+    fi
+
+    start_ui
+    log "RustDesk Server 已启动"
+}
+
+stop_app() {
+    local name pid pids="" alive i=0
+    for name in ui hbbs hbbr; do
+        pid="$(read_pid "$name")" || { rm -f "${RUN_DIR}/${name}.pid"; continue; }
+        pids="$pids $pid"
+        log "停止 ${name} (pid ${pid})"
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+
+    # 整体等待 3 秒，避免应用中心因超时中断脚本而留下残留进程
+    while [ "$i" -lt 15 ]; do
+        alive=""
+        for pid in $pids; do
+            kill -0 "$pid" 2>/dev/null && alive="$alive $pid"
+        done
+        [ -z "$alive" ] && break
+        sleep 0.2
+        i=$((i + 1))
+    done
+    for pid in $alive; do
+        log "pid ${pid} 未在 3 秒内退出，发送 SIGKILL"
+        kill -KILL "$pid" 2>/dev/null || true
+    done
+    sleep 0.2
+
+    # 端口兜底：仅清理同一运行用户下的残余进程
+    if port_busy "$HBBS_PORT" tcp || port_busy "$HBBS_PORT" udp; then
+        pkill -x hbbs 2>/dev/null || true
+    fi
+    if port_busy "$HBBR_PORT" tcp; then
+        pkill -x hbbr 2>/dev/null || true
+    fi
+
+    rm -f "${RUN_DIR}"/*.pid "$SOCKET"
+    log "RustDesk Server 已停止"
+}
+
+case "$1" in
+    start)
+        start_app
+        ;;
+    stop)
+        stop_app
+        ;;
+    restart)
+        stop_app
+        start_app
+        ;;
+    status)
+        if core_running && ui_running; then
+            exit 0
+        fi
+        exit 3
+        ;;
+    *)
+        echo "Unknown command: $1" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+        exit 1
+        ;;
+esac
