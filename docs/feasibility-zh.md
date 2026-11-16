@@ -223,7 +223,7 @@ desktop_applaunchname = rustdesk.main
 service_port          = 21116
 checkport             = false        # 多端口，自行检查
 ctl_stop              = true
-install_dep_apps      = python312    # 若管理页用 Python
+# 运行时依赖：无（管理页只用 fnOS 自带的 /usr/bin/python3）
 disable_authorization_path = true    # 不需要用户文件授权
 ```
 
@@ -401,7 +401,7 @@ fnpack build --directory build/arm   # → rustdesk-server-arm.fpk
 | # | 项目 | 结果 |
 |---|---|---|
 | 1 | `fnpack build` 打包 x86 | ✅ 6.2 MB，一次通过（修正入口 ID 前缀后） |
-| 2 | 应用中心安装 | ✅ `Installation complete`，依赖 `python312` 正确解析 |
+| 2 | 应用中心安装 | ✅ `Installation complete`；1.1.16-7 起取消 `python312` 依赖，安装体积减少约 777MB |
 | 3 | 启动与进程身份 | ✅ hbbs / hbbr / ui_server 全部以 **`rustdesk` 普通用户**运行，无 root |
 | 4 | 端口 | ✅ 21115/21116(TCP+UDP)/21117/21118/21119 全部监听 |
 | 5 | IPv4 连通 | ✅ 五端口全通 |

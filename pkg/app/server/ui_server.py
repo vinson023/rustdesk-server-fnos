@@ -19,7 +19,7 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
 
-APP_VERSION = "1.1.16-1"
+APP_VERSION = "0.0.0"  # 兜底值，运行时以已安装的 manifest 为准
 MAX_LOG_LINES = 500
 
 CFG = {
@@ -42,6 +42,20 @@ PORTS = [
 
 
 # ---------------------------------------------------------------- 工具函数
+def detect_version():
+    """从已安装的 manifest 读取版本号，避免代码里的常量与实际包版本漂移。"""
+    try:
+        name = os.environ.get("TRIM_APPNAME", "rustdesk-server")
+        with open("/var/apps/%s/manifest" % name, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r"\s*version\s*=\s*(\S+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return APP_VERSION
+
+
 def data_dir():
     return os.path.join(CFG["var_dir"], "data")
 
@@ -266,7 +280,7 @@ def status_payload():
         for a in v6:
             hosts.append({"type": "ipv6", "label": "IPv6 (%s)" % a["iface"], "host": "[%s]" % a["addr"]})
     return {
-        "app_version": APP_VERSION,
+        "app_version": CFG.get("version") or APP_VERSION,
         "now": int(time.time()),
         "services": {
             "hbbs": {"running": proc_alive(hbbs_pid), "pid": hbbs_pid or 0,
@@ -502,6 +516,9 @@ def main():
     ap.add_argument("--bin-dir", required=True)
     ap.add_argument("--cmd-script", default="")
     args = ap.parse_args()
+
+    CFG["version"] = detect_version()
+    Handler.server_version = "RustDeskServerUI/" + CFG["version"]
 
     CFG.update({
         "socket": args.socket,

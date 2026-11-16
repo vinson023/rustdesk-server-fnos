@@ -132,10 +132,11 @@ ui_running() {
 # ---------- 启动 ----------
 find_python() {
     local p
-    for p in /var/apps/python312/target/bin/python3 \
-             "${APP_DIR}/../python312/target/bin/python3" \
-             /usr/bin/python3 \
-             /usr/local/bin/python3; do
+    # 优先用 fnOS 自带的系统 Python（Debian 基础包，无需额外安装应用），
+    # python312 仅作为系统 Python 被裁剪时的兜底。
+    for p in /usr/bin/python3 \
+             /usr/local/bin/python3 \
+             /var/apps/python312/target/bin/python3; do
         [ -x "$p" ] && { printf '%s' "$p"; return 0; }
     done
     return 1
@@ -154,7 +155,7 @@ rotate_log() {
 start_ui() {
     ui_running && return 0
     local py
-    py="$(find_python)" || fail "找不到可用的 Python 运行时，无法启动管理页。请确认 python312 应用已安装。"
+    py="$(find_python)" || fail "找不到可用的 Python 运行时（/usr/bin/python3），无法启动管理页。\nhbbs/hbbr 不受影响，仍可通过端口正常提供服务。"
     rm -f "$SOCKET"
     nohup "$py" "${APP_DIR}/server/ui_server.py" \
         --socket "$SOCKET" \

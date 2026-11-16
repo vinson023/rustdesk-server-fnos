@@ -8,6 +8,7 @@
 - 上游版本：`1.1.16`（官方静态二进制，未修改、未重编译）
 - 架构：`x86`（amd64）× `arm`（arm64 + armv7）
 - 权限：`run-as=package`，专用用户 `rustdesk`，**不需要 root**
+- 运行时依赖：**无**。hbbs/hbbr 是静态二进制；管理页只用 fnOS 自带的 `python3`，无需安装任何额外应用
 - 入口：统一网关 `/app/rustdesk-server`（复用 NAS 域名 + 登录态）
 
 ![管理页](docs/images/ui-domain.png)

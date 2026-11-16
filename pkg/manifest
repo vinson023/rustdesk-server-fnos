@@ -1,5 +1,5 @@
 appname               = rustdesk-server
-version               = 1.1.16-6
+version               = 1.1.16-7
 display_name          = RustDesk Server
 desc                  = 自建 RustDesk 远程桌面服务器（ID / 中继）。<br>基于官方 OSS 版 hbbs + hbbr，静态二进制免依赖；内置管理页可查看服务器公钥、IPv4/IPv6 接入地址、在线设备，并一键做端口连通自检。
 source                = thirdparty
@@ -14,5 +14,4 @@ desktop_applaunchname = rustdesk-server.main
 ctl_stop              = true
 checkport             = false
 disable_authorization_path = true
-install_dep_apps      = python312
-changelog             = 1.1.16-1 首个飞牛版本：内置 RustDesk Server OSS 1.1.16（hbbs + hbbr），IPv4/IPv6 双栈监听；管理页展示公钥与双栈接入地址并支持端口连通自检；密钥与设备库存放于应用数据目录，升级与重启不丢失。
+changelog             = 1.1.16-7 不再依赖 python312 应用（改用系统自带 python3），安装体积减少约 777MB；1.1.16-1 首个飞牛版本：内置 RustDesk Server OSS 1.1.16（hbbs + hbbr），IPv4/IPv6 双栈监听；管理页展示公钥与双栈接入地址并支持端口连通自检；密钥与设备库存放于应用数据目录，升级与重启不丢失。
