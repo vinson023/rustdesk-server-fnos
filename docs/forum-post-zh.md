@@ -66,12 +66,7 @@ RustDesk 是开源的替代方案，可以完全自建，但官方只提供二�
 
 【安装】
 
-方式一（推荐）：应用中心 → 手动安装 → 选择下载的 .fpk 文件
-
-方式二：SSH 到 NAS 执行
-
-    appcenter-cli install-fpk rustdesk-server-x86.fpk
-    appcenter-cli start rustdesk-server
+打开飞牛的「应用中心 → 手动安装」，选择下载好的 .fpk 文件，下一步、下一步即可。
 
 x86 设备下 x86 包，ARM 设备下 arm 包，别装错了。
 安装向导里可以填对外访问地址，不确定就留空，装完在管理页里改。
