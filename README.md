@@ -11,7 +11,7 @@
 - 运行时依赖：**无**。hbbs/hbbr 是静态二进制；管理页只用 fnOS 自带的 `python3`，无需安装任何额外应用
 - 入口：统一网关 `/app/rustdesk-server`（复用 NAS 域名 + 登录态）
 
-![管理页](docs/images/ui-domain.png)
+![管理页](docs/images/ui-1.1.16-15.png)
 
 <sub>管理页：服务状态、公钥、客户端配置、端口自检、设备列表与日志（截图中的地址与公钥均为占位值）</sub>
 
