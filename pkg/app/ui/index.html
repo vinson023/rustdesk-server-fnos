@@ -53,6 +53,11 @@ label.field{display:block;margin-bottom:10px}
 label.field span{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
 .switch{display:flex;align-items:center;gap:8px;font-size:13px;margin:8px 0;cursor:pointer}
 .switch input{width:15px;height:15px;accent-color:var(--accent)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.keyline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
+.keyline .hint{margin:0}
+.keyline button{padding:3px 9px;font-size:12px}
+.keyline .sp{flex:1 1 auto}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-weight:500;font-size:12px}
@@ -101,28 +106,20 @@ tr:last-child td{border-bottom:none}
   <div class="grid">
     <section class="card">
       <h2>设置</h2>
-      <div class="hint" style="margin:0 0 10px">服务器地址在右侧「客户端配置」中设置，保存后作为默认值。</div>
-      <label class="field"><span>中继地址（可选，留空自动同 ID 服务器；不要带端口）</span>
-        <input type="text" id="set-relay" placeholder="例如 nas.example.com 或 [2001:db8::1]" /></label>
-      <label class="field"><span>ID 服务端口 hbbs（默认 21116；自动附带 TCP ${PORT-1} 与 TCP ${PORT+2}）</span>
-        <input type="number" id="set-hbbs-port" min="3" max="65533" placeholder="21116" /></label>
-      <label class="field"><span>中继端口 hbbr（默认 21117；自动附带 TCP ${PORT+2}）</span>
-        <input type="number" id="set-hbbr-port" min="3" max="65533" placeholder="21117" /></label>
+      <label class="field"><span>中继地址（留空 = 与 ID 服务器相同）</span>
+        <input type="text" id="set-relay" placeholder="nas.example.com" /></label>
+      <div class="two">
+        <label class="field"><span>ID 端口</span>
+          <input type="number" id="set-hbbs-port" min="3" max="65533" placeholder="21116" /></label>
+        <label class="field"><span>中继端口</span>
+          <input type="number" id="set-hbbr-port" min="3" max="65533" placeholder="21117" /></label>
+      </div>
       <div class="hint warn" id="port-warn" style="display:none"></div>
-      <label class="field" style="margin-top:10px"><span>自定义服务器 Key（留空保持当前；粘贴公钥即可，粘贴私钥可保留签名能力）</span>
-        <input type="text" id="set-key" class="mono" placeholder="留空 = 不修改；支持公钥 / 私钥 / genkeypair 输出" /></label>
-      <div class="hint" id="key-source" style="margin:0 0 6px"></div>
-      <div class="hint" id="key-preview" style="margin:0 0 6px"></div>
-      <div class="hint" id="key-check" style="margin:0 0 8px"></div>
-      <div class="hint" style="margin:0 0 8px">支持带填充或无填充的 base64、URL-safe 字符（<span class="mono">-</span> / <span class="mono">_</span>）、十六进制，以及 <span class="mono">Public Key: / Secret Key:</span> 两行输出；hbbs 允许的普通文本 Key 亦可。</div>
       <label class="switch"><input type="checkbox" id="set-always-relay" />强制所有连接走中继（关闭 P2P）</label>
       <label class="switch"><input type="checkbox" id="set-ipv6" />展示 IPv6 接入地址</label>
       <div class="btn-row">
         <button class="primary" onclick="saveConfig(true)">保存并重启</button>
         <button onclick="saveConfig(false)">仅保存</button>
-        <button onclick="generateKey()">生成新密钥对</button>
-        <button id="key-cancel" style="display:none" onclick="cancelPendingKey()">放弃待保存的 Key</button>
-        <button onclick="clearKey()">恢复自动生成</button>
       </div>
     </section>
 
@@ -138,11 +135,20 @@ tr:last-child td{border-bottom:none}
         <button onclick="copyText(document.getElementById('c-relay').textContent,'中继服务器')">复制</button></div>
       <div class="ipt"><div><span class="lbl">Key</span><span class="mono val" id="c-key">—</span></div>
         <button onclick="copyText(document.getElementById('c-key').textContent,'Key')">复制</button></div>
+      <div class="keyline">
+        <span class="hint" id="key-source"></span>
+        <span class="sp"></span>
+        <button id="key-cancel" style="display:none" onclick="cancelPendingKey()">放弃</button>
+        <button onclick="clearKey()">恢复自动生成</button>
+        <button onclick="generateKey()">生成新密钥对</button>
+      </div>
+      <div class="hint" id="key-preview" style="margin:6px 0 0"></div>
+      <div class="hint" id="key-check" style="margin:6px 0 0"></div>
       <div class="btn-row">
         <button class="primary" onclick="saveAddrDefault()">保存为默认地址</button>
         <button onclick="resetAddr()">恢复当前域名</button>
       </div>
-      <div class="hint">IP 地址可能随网络变化，建议填写固定域名（飞牛的远程访问域名 / DDNS）。「中继服务器」会按当前端口设置自动补全为 <b>地址:端口</b>。公网使用需按管理页「端口」表放行 TCP/UDP；若改过端口，记得同步更新路由器映射和防火墙。</div>
+      <div class="hint">IP 地址会随网络变化，建议填写固定域名（飞牛的远程访问域名 / DDNS）。「中继服务器」按当前端口自动补全为 <b>地址:端口</b>；换过 Key 后所有客户端都要同步修改。</div>
     </section>
 
     <section class="card">
@@ -194,7 +200,6 @@ let HOSTS = [];
 let ADDR = '';          // 当前用于生成客户端配置的地址
 let ADDR_MANUAL = false; // 用户手动改过则为 true
 let ACTIVE_LOG = 'hbbs';
-let KEY_PENDING = false; // 已生成但尚未保存的 Key，避免定时刷新把它清掉
 let PENDING_PUBKEY = ''; // 待保存 Key 对应的公钥，用于回读确认与一致性对比
 let PENDING_SECRET = ''; // 生成的私钥只放在内存里，保存时提交，不显示在输入框
 let STATUS_FAILS = 0;
@@ -392,11 +397,11 @@ function render(){
 
   const s = st.settings || {};
   const kind = s.SERVER_KEY_KIND || 'auto';
-  el('key-source').textContent = '当前 Key 来源：' + (
-    kind === 'secret' ? '手动设置（私钥，已启用签名）'
-    : kind === 'public' ? '手动设置（仅公钥，无签名）'
-    : kind === 'text' ? '手动设置（普通文本 Key）'
-    : '自动生成（id_ed25519）');
+  el('key-source').textContent = '来源：' + (
+    kind === 'secret' ? '自行生成'
+    : kind === 'public' ? '仅公钥'
+    : kind === 'text' ? '自定义文本'
+    : '自动生成');
 
   HOSTS = st.hosts || [];
   if (!ADDR_MANUAL || !ADDR) ADDR = autoAddr(st);
@@ -412,13 +417,11 @@ function render(){
   el('set-relay').value = s.RELAY_HOST || '';
   if (document.activeElement !== el('set-hbbs-port')) el('set-hbbs-port').value = s.HBBS_PORT || 21116;
   if (document.activeElement !== el('set-hbbr-port')) el('set-hbbr-port').value = s.HBBR_PORT || 21117;
-  if (!KEY_PENDING && document.activeElement !== el('set-key')) el('set-key').value = '';
-  if (!KEY_PENDING) el('set-key').placeholder = '留空 = 不修改；支持公钥 / 私钥 / genkeypair 输出';
   if (!KEY_CHECK_STICKY) {
     if (st.key && s.KEY_APPLIED === false) {
-      setKeyCheck('warn', '配置里的 Key 与 hbbs 正在使用的不一致，点「保存并重启」后生效；当前生效：' + st.key);
+      setKeyCheck('warn', '新 Key 已保存但尚未生效，点「保存并重启」；当前生效：' + st.key);
     } else {
-      setKeyCheck('', st.key ? ('当前生效的客户端 Key（公钥）：' + st.key) : '');
+      setKeyCheck('', '');
     }
   }
   el('set-always-relay').checked = !!s.ALWAYS_RELAY;
@@ -498,9 +501,7 @@ function setKeyCheck(kind, text, sticky){
 }
 
 function clearPendingKey(){
-  KEY_PENDING = false; PENDING_PUBKEY = ''; PENDING_SECRET = '';
-  const inp = el('set-key');
-  if (inp) inp.value = '';
+  PENDING_PUBKEY = ''; PENDING_SECRET = '';
   el('key-preview').textContent = '';
   const btn = el('key-cancel');
   if (btn) btn.style.display = 'none';
@@ -575,8 +576,7 @@ async function saveConfig(restart){
     IPV6_ENABLE: el('set-ipv6').checked,
     restart: !!restart
   };
-  const typed = el('set-key').value.trim();
-  const secret = PENDING_SECRET || typed;   // 留空表示不修改
+  const secret = PENDING_SECRET;   // 只有「生成新密钥对」会产生待保存的 Key
   if (secret) body.SERVER_KEY = secret;
   const expectKey = PENDING_PUBKEY;
   try {
@@ -617,14 +617,10 @@ async function generateKey(){
     // 私钥只留在内存，输入框保持空白：客户端要填的是公钥，混在一起最容易看错
     PENDING_SECRET = r.secret_key || '';
     PENDING_PUBKEY = r.public_key || '';
-    KEY_PENDING = true;
     KEY_CHECK_STICKY = false;
-    el('set-key').value = '';
-    el('set-key').placeholder = '已暂存新生成的私钥（不会显示），点击「保存并重启」生效';
-    el('key-preview').innerHTML = '新生成 —— 客户端 Key（公钥）：<b class="mono">' + esc(r.public_key || '') +
-      '</b><br>私钥已暂存在内存，保存后会写入服务器配置。';
+    el('key-preview').innerHTML = '新 Key 待保存：<b class="mono">' + esc(r.public_key || '') +
+      '</b>　点「保存并重启」后生效。';
     const btn = el('key-cancel'); if (btn) btn.style.display = '';
-    setKeyCheck('warn', '注意：待保存的不是现在页面上显示的 Key，保存并重启后才会变成上面这把。');
     toast('已生成新密钥对，记得点「保存并重启」');
   } catch (e) { toast('生成失败：' + ((e && e.message) || e)); }
 }
@@ -654,16 +650,6 @@ async function loadLogs(){
 
 el('addr-input').addEventListener('input', function () {
   setAddr(this.value, true);
-});
-
-el('set-key').addEventListener('input', function () {
-  // 手动填写优先于「生成」的暂存值
-  KEY_PENDING = !!this.value.trim();
-  PENDING_SECRET = '';
-  PENDING_PUBKEY = '';
-  KEY_CHECK_STICKY = false;
-  el('key-preview').textContent = '';
-  const btn = el('key-cancel'); if (btn) btn.style.display = 'none';
 });
 
 document.querySelectorAll('#log-tabs button[data-log]').forEach(b => {

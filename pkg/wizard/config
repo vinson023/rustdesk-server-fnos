@@ -50,19 +50,7 @@
       },
       {
         "type": "tips",
-        "helpText": "自定义 Key（可选）：可粘贴 32 字节公钥、64 字节私钥，或 rustdesk-utils genkeypair 的完整输出。留空则首次启动时自动生成。建议使用私钥，服务端才能对设备身份签名；只填公钥也能连接，但会失去这层校验。Key 属于敏感信息，请妥善保管。"
-      },
-      {
-        "type": "text",
-        "field": "wizard_key",
-        "label": "自定义服务器 Key（可选，留空自动生成）",
-        "initValue": "",
-        "rules": [
-          {
-            "pattern": "^[A-Za-z0-9+/=:_ -]*$",
-            "message": "只能填写 base64 密钥或 genkeypair 输出"
-          }
-        ]
+        "helpText": "服务器 Key 会在首次启动时自动生成；如需更换，安装完成后在管理页「客户端配置」里点「生成新密钥对」即可。"
       }
     ]
   },
