@@ -248,16 +248,28 @@ def bin_path(tool):
     return os.path.join(CFG["bin_dir"], tool)
 
 
+_VERSION_CACHE = {}
+
+
 def binary_version(tool):
     path = bin_path(tool)
     if not os.access(path, os.X_OK):
         return ""
     try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        mtime = 0
+    cached = _VERSION_CACHE.get(tool)
+    if cached and cached[0] == mtime:
+        return cached[1]
+    try:
         out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=5)
         first = (out.stdout or out.stderr or "").strip().splitlines()
-        return first[0].strip() if first else ""
+        ver = first[0].strip() if first else ""
     except Exception:
-        return ""
+        ver = ""
+    _VERSION_CACHE[tool] = (mtime, ver)
+    return ver
 
 
 def read_settings():
@@ -331,6 +343,28 @@ def public_key(cfg=None):
     return read_text(os.path.join(data_dir(), "id_ed25519.pub")).strip()
 
 
+def running_public_key():
+    """hbbs 进程实际在用的公钥：从命令行 -k 推导，没有则用数据目录里的 id_ed25519.pub。"""
+    pid = pid_of("hbbs")
+    if not pid:
+        return ""
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+    except OSError:
+        return ""
+    for i, arg in enumerate(args):
+        if arg in ("-k", "--key") and i + 1 < len(args):
+            _k, pk, _kind, _err = parse_key(args[i + 1])
+            return pk
+    return read_text(os.path.join(data_dir(), "id_ed25519.pub")).strip()
+
+
+def effective_public_key(cfg=None):
+    """优先返回正在运行的服务实际生效的 Key，读不到再退回配置里的 Key。"""
+    return running_public_key() or public_key(cfg)
+
+
 def peer_count():
     path = os.path.join(data_dir(), "db_v2.sqlite3")
     if not os.path.exists(path):
@@ -389,6 +423,7 @@ def status_payload():
     hbbs_pid = pid_of("hbbs")
     hbbr_pid = pid_of("hbbr")
     ui_pid = pid_of("ui")
+    eff_key = effective_public_key(cfg)
     v4, v6 = list_addresses(cfg.get("IPV6_ENABLE", "true") == "true")
     public_host = cfg.get("PUBLIC_HOST", "")
     hosts = []
@@ -409,7 +444,7 @@ def status_payload():
                      "started_at": started_at("hbbr"), "version": binary_version("hbbr")},
             "ui": {"running": proc_alive(ui_pid), "pid": ui_pid or 0},
         },
-        "key": public_key(cfg),
+        "key": eff_key,
         "hosts": hosts,
         "ports": port_list(cfg),
         "peers": peer_count(),
@@ -421,6 +456,7 @@ def status_payload():
             "IPV6_ENABLE": cfg.get("IPV6_ENABLE", "true") == "true",
             "SERVER_KEY_SET": bool((cfg.get("SERVER_KEY") or "").strip()),
             "SERVER_KEY_KIND": parse_key(cfg.get("SERVER_KEY"))[2] or "auto",
+            "KEY_APPLIED": bool(eff_key) and eff_key == public_key(cfg),
             "HBBS_PORT": port_settings(cfg)[0],
             "HBBR_PORT": port_settings(cfg)[1],
         },
@@ -623,7 +659,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_html(html)
 
         if path == "/api/status":
-            return self.send_json(status_payload())
+            try:
+                return self.send_json(status_payload())
+            except Exception as exc:
+                log_ui("状态组装失败: %r" % exc)
+                return self.send_json({"error": "状态读取失败：%s" % exc}, 500)
 
         if path == "/api/peers":
             return self.send_json({"peers": list_peers()})
@@ -713,7 +753,8 @@ class Handler(BaseHTTPRequestHandler):
                 # 不会因网关超时或自我重启让前端误判「保存失败」。
                 threading.Thread(target=deferred_core_action, args=("restart",), daemon=True).start()
                 msg = "配置已保存，服务正在重启"
-            return self.send_json({"ok": True, "message": msg})
+            # 回传保存后实际生效的公钥，前端据此与「生成的公钥」比对
+            return self.send_json({"ok": True, "message": msg, "key": public_key(cfg)})
 
         if path == "/api/action":
             body = read_json_body(self)

@@ -167,6 +167,26 @@ ui_running() {
     read_pid ui >/dev/null && [ -S "$SOCKET" ]
 }
 
+# ---------- 核心服务重启标记 ----------
+# 管理页触发的 restart-core 会让 hbbs/hbbr 短暂消失，若应用中心此刻做健康检查，
+# 会误判应用崩溃并整体重启（顺带杀掉管理页），前端就会读不到状态。
+mark_restarting() {
+    date +%s > "${RUN_DIR}/core-restarting" 2>/dev/null || true
+}
+
+clear_restarting() {
+    rm -f "${RUN_DIR}/core-restarting"
+}
+
+restarting_recently() {
+    local ts now
+    [ -f "${RUN_DIR}/core-restarting" ] || return 1
+    ts="$(cat "${RUN_DIR}/core-restarting" 2>/dev/null)" || return 1
+    [ -n "$ts" ] || return 1
+    now="$(date +%s)"
+    [ $((now - ts)) -le 120 ]
+}
+
 # ---------- 启动 ----------
 find_python() {
     local p
@@ -322,28 +342,38 @@ stop_app() {
 
 case "$1" in
     start)
+        clear_restarting
         start_app
         ;;
     stop)
         stop_app
         ;;
     restart)
+        clear_restarting
         stop_app
         start_app
         ;;
     # 管理页内部调用：只重启 hbbs/hbbr，保留管理页进程与 socket
     stop-core)
+        mark_restarting
         stop_app false
         ;;
     start-core)
         start_app false
+        clear_restarting
         ;;
     restart-core)
+        mark_restarting
         stop_app false
         start_app false
+        clear_restarting
         ;;
     status)
         if core_running && ui_running; then
+            exit 0
+        fi
+        # 重启窗口内管理页仍在，视作健康，避免应用中心把应用整体重启
+        if ui_running && restarting_recently; then
             exit 0
         fi
         exit 3

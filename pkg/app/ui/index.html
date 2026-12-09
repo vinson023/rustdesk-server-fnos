@@ -93,6 +93,7 @@ tr:last-child td{border-bottom:none}
       <span class="pill"><i class="dot" id="d-hbbs"></i>hbbs <em id="s-hbbs" style="font-style:normal"></em></span>
       <span class="pill"><i class="dot" id="d-hbbr"></i>hbbr <em id="s-hbbr" style="font-style:normal"></em></span>
       <span class="pill" id="peer-pill">设备 0</span>
+      <span class="pill warn" id="conn-pill" style="display:none">状态未知</span>
       <button onclick="loadStatus()" title="刷新状态">刷新状态</button>
     </div>
   </header>
@@ -108,10 +109,11 @@ tr:last-child td{border-bottom:none}
       <label class="field"><span>中继端口 hbbr（默认 21117；自动附带 TCP ${PORT+2}）</span>
         <input type="number" id="set-hbbr-port" min="3" max="65533" placeholder="21117" /></label>
       <div class="hint warn" id="port-warn" style="display:none"></div>
-      <label class="field" style="margin-top:10px"><span>自定义服务器 Key（留空保持当前；填公钥或私钥，私钥可保留签名能力）</span>
+      <label class="field" style="margin-top:10px"><span>自定义服务器 Key（留空保持当前；粘贴公钥即可，粘贴私钥可保留签名能力）</span>
         <input type="text" id="set-key" class="mono" placeholder="留空 = 不修改；支持公钥 / 私钥 / genkeypair 输出" /></label>
       <div class="hint" id="key-source" style="margin:0 0 6px"></div>
-      <div class="hint" id="key-preview" style="margin:0 0 8px"></div>
+      <div class="hint" id="key-preview" style="margin:0 0 6px"></div>
+      <div class="hint" id="key-check" style="margin:0 0 8px"></div>
       <div class="hint" style="margin:0 0 8px">支持带填充或无填充的 base64、URL-safe 字符（<span class="mono">-</span> / <span class="mono">_</span>）、十六进制，以及 <span class="mono">Public Key: / Secret Key:</span> 两行输出；hbbs 允许的普通文本 Key 亦可。</div>
       <label class="switch"><input type="checkbox" id="set-always-relay" />强制所有连接走中继（关闭 P2P）</label>
       <label class="switch"><input type="checkbox" id="set-ipv6" />展示 IPv6 接入地址</label>
@@ -119,6 +121,7 @@ tr:last-child td{border-bottom:none}
         <button class="primary" onclick="saveConfig(true)">保存并重启</button>
         <button onclick="saveConfig(false)">仅保存</button>
         <button onclick="generateKey()">生成新密钥对</button>
+        <button id="key-cancel" style="display:none" onclick="cancelPendingKey()">放弃待保存的 Key</button>
         <button onclick="clearKey()">恢复自动生成</button>
       </div>
     </section>
@@ -192,7 +195,10 @@ let ADDR = '';          // 当前用于生成客户端配置的地址
 let ADDR_MANUAL = false; // 用户手动改过则为 true
 let ACTIVE_LOG = 'hbbs';
 let KEY_PENDING = false; // 已生成但尚未保存的 Key，避免定时刷新把它清掉
-let PENDING_PUBKEY = ''; // 待保存 Key 对应的公钥，用于响应丢失时回读确认
+let PENDING_PUBKEY = ''; // 待保存 Key 对应的公钥，用于回读确认与一致性对比
+let PENDING_SECRET = ''; // 生成的私钥只放在内存里，保存时提交，不显示在输入框
+let STATUS_FAILS = 0;
+let KEY_CHECK_STICKY = false; // 保存结果提示不被定时刷新冲掉
 
 function el(id){ return document.getElementById(id); }
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
@@ -230,9 +236,17 @@ async function api(path, opts){
       let data = {};
       if (text) {
         try { data = JSON.parse(text); }
-        catch (e) { throw new Error('HTTP ' + res.status + '：' + text.slice(0, 60)); }
+        catch (e) {
+          // 网关在应用重启 / 登录态失效时可能直接返回 HTML
+          if (res.status === 401 || res.status === 403) throw new Error('登录状态已失效，请重新登录飞牛');
+          if (res.status === 502 || res.status === 504) throw new Error('网关等待超时（服务可能正在重启）');
+          throw new Error('HTTP ' + res.status + '：' + text.replace(/<[^>]*>/g, ' ').slice(0, 60));
+        }
       }
-      if (!res.ok) throw new Error(data.message || data.error || ('HTTP ' + res.status));
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) throw new Error('登录状态已失效，请重新登录飞牛');
+        throw new Error(data.message || data.error || ('HTTP ' + res.status));
+      }
       return data;
     } catch (e) {
       lastErr = e.name === 'AbortError' ? new Error('请求超时') : e;
@@ -349,8 +363,8 @@ async function saveAddrDefault(){
   try {
     const r = await api('/api/config', { method: 'POST', body: JSON.stringify({ PUBLIC_HOST: v, restart: false }) });
     toast(r.message || (r.ok ? '已保存为默认地址' : '保存失败'));
-    setTimeout(loadStatus, 400);
-  } catch (e) { toast('保存失败'); }
+    setTimeout(function(){ loadStatus(); }, 400);
+  } catch (e) { toast('保存失败：' + ((e && e.message) || e)); }
 }
 
 function fmtDur(ts){
@@ -399,6 +413,14 @@ function render(){
   if (document.activeElement !== el('set-hbbs-port')) el('set-hbbs-port').value = s.HBBS_PORT || 21116;
   if (document.activeElement !== el('set-hbbr-port')) el('set-hbbr-port').value = s.HBBR_PORT || 21117;
   if (!KEY_PENDING && document.activeElement !== el('set-key')) el('set-key').value = '';
+  if (!KEY_PENDING) el('set-key').placeholder = '留空 = 不修改；支持公钥 / 私钥 / genkeypair 输出';
+  if (!KEY_CHECK_STICKY) {
+    if (st.key && s.KEY_APPLIED === false) {
+      setKeyCheck('warn', '配置里的 Key 与 hbbs 正在使用的不一致，点「保存并重启」后生效；当前生效：' + st.key);
+    } else {
+      setKeyCheck('', st.key ? ('当前生效的客户端 Key（公钥）：' + st.key) : '');
+    }
+  }
   el('set-always-relay').checked = !!s.ALWAYS_RELAY;
   el('set-ipv6').checked = !!s.IPV6_ENABLE;
 
@@ -416,9 +438,91 @@ function render(){
   }
 }
 
-async function loadStatus(){
-  try { STATE = await api('/api/status'); render(); }
-  catch (e) { toast('状态读取失败'); }
+function setConn(ok, detail){
+  const pill = el('conn-pill');
+  if (!pill) return;
+  if (ok) { pill.style.display = 'none'; return; }
+  pill.style.display = '';
+  pill.textContent = detail ? ('状态未知：' + detail) : '状态未知';
+}
+
+async function loadStatus(opts){
+  const opt = opts || {};
+  const tries = opt.silent ? 1 : 3;
+  let err = null;
+  for (let i = 0; i < tries; i++) {
+    try {
+      STATE = await api('/api/status', {timeout: 8000});
+      STATUS_FAILS = 0; setConn(true); render();
+      return true;
+    } catch (e) {
+      err = e;
+      if (i + 1 < tries) await new Promise(r => setTimeout(r, 800));
+    }
+  }
+  STATUS_FAILS++;
+  setConn(false, (err && err.message) || '无法连接');
+  // 定时刷新失败不打扰用户，连续失败时才提示一次
+  if (!opt.silent || STATUS_FAILS % 3 === 0) {
+    toast('读取状态失败：' + ((err && err.message) || '无法连接'));
+  }
+  return false;
+}
+
+// 保存后等待服务恢复；返回最后一次读到的状态
+async function waitReady(restart, expectPub){
+  const deadline = Date.now() + (restart ? 30000 : 6000);
+  const startedAt = Date.now();
+  let last = null;
+  while (Date.now() < deadline) {
+    try {
+      const st = await api('/api/status', {timeout: 6000});
+      STATE = st; STATUS_FAILS = 0; setConn(true); render();
+      last = st;
+      const core = !!(st.services.hbbs.running && st.services.hbbr.running);
+      if (!restart) return st;
+      // 换了 Key 时等服务真正用上新 Key 再判定；否则给重启留几秒
+      if (expectPub ? (core && st.key === expectPub) : (core && Date.now() - startedAt > 4000)) return st;
+    } catch (e) { /* 重启窗口内读不到状态属正常 */ }
+    await new Promise(r => setTimeout(r, 700));
+  }
+  return last;
+}
+
+function setKeyCheck(kind, text, sticky){
+  const box = el('key-check');
+  if (!box) return;
+  box.className = 'hint' + (kind ? ' ' + kind : '');
+  box.textContent = text || '';
+  if (sticky) KEY_CHECK_STICKY = true;
+}
+
+function clearPendingKey(){
+  KEY_PENDING = false; PENDING_PUBKEY = ''; PENDING_SECRET = '';
+  const inp = el('set-key');
+  if (inp) inp.value = '';
+  el('key-preview').textContent = '';
+  const btn = el('key-cancel');
+  if (btn) btn.style.display = 'none';
+}
+
+// 对比「生成的公钥」「已保存的公钥」和「hbbs 实际生效的公钥」
+function confirmKeyApplied(actual, expect, restarted){
+  if (!actual) { setKeyCheck('warn', '暂未读到当前生效的 Key，请点「刷新状态」再确认。', true); return; }
+  const applied = !!(STATE && STATE.settings && STATE.settings.KEY_APPLIED);
+  if (!expect) { setKeyCheck('ok', '当前生效的客户端 Key（公钥）：' + actual + '。', true); return; }
+  if (actual === expect && applied) {
+    setKeyCheck('ok', '已生效：' + actual + '，与生成的一致。', true); return;
+  }
+  if (actual === expect) {
+    setKeyCheck('warn', '已保存：' + actual + '。hbbs 还在用旧 Key，点「保存并重启」后生效。', true); return;
+  }
+  if (restarted) {
+    setKeyCheck('bad', '不一致：生成的是 ' + expect + '，当前生效的是 ' + actual +
+      '。请再点一次「保存并重启」。', true); return;
+  }
+  setKeyCheck('warn', '已保存为 ' + expect + '，但服务未重启，当前仍在使用 ' + actual +
+    '。点「保存并重启」后生效。', true);
 }
 
 async function loadPeers(){
@@ -471,51 +575,58 @@ async function saveConfig(restart){
     IPV6_ENABLE: el('set-ipv6').checked,
     restart: !!restart
   };
-  const key = el('set-key').value.trim();
-  if (key) body.SERVER_KEY = key;   // 留空表示不修改，避免刷新后误清空
-  const expectKey = key ? PENDING_PUBKEY : '';
+  const typed = el('set-key').value.trim();
+  const secret = PENDING_SECRET || typed;   // 留空表示不修改
+  if (secret) body.SERVER_KEY = secret;
+  const expectKey = PENDING_PUBKEY;
   try {
     const r = await api('/api/config', {method:'POST', body: JSON.stringify(body)});
-    toast(r.message || (r.ok ? '已保存' : '保存失败'));
-    if (r.ok) {
-      KEY_PENDING = false; PENDING_PUBKEY = '';
-      el('set-key').value = ''; el('key-preview').textContent = '';
+    if (!r.ok) { toast(r.message || '保存失败'); return; }
+    toast(r.message || '已保存');
+    if (secret) {
+      clearPendingKey();
+      setKeyCheck('', '正在等待服务重启后确认 Key…');
     }
-    setTimeout(loadStatus, restart ? 3500 : 300);
+    const expect = expectKey || (secret ? (r.key || '') : '');
+    const st = await waitReady(restart, expect);
+    if (secret) confirmKeyApplied((st && st.key) || '', expect, restart);
   } catch (e) {
     // 请求可能已经到达服务端，只是响应在中途丢了：回读状态确认真实结果
-    if (expectKey && await confirmSaved(expectKey)) {
-      toast('配置已保存' + (restart ? '，服务正在重启' : ''));
-      KEY_PENDING = false; PENDING_PUBKEY = '';
-      el('set-key').value = ''; el('key-preview').textContent = '';
-      setTimeout(loadStatus, restart ? 3500 : 300);
-    } else {
-      toast('保存失败：' + ((e && e.message) || e));
+    const st = await waitReady(restart, expectKey);
+    const actual = (st && st.key) || '';
+    if (secret && expectKey && actual === expectKey) {
+      toast('配置已保存' + (restart ? '，服务已重启' : ''));
+      clearPendingKey();
+      confirmKeyApplied(actual, expectKey, restart);
+      return;
     }
+    toast('保存失败：' + ((e && e.message) || e));
+    if (secret) setKeyCheck('bad', '本次保存未确认成功，Key 仍未生效（当前生效：' + (actual || '未知') + '）。', true);
   }
 }
 
-async function confirmSaved(expectKey){
-  for (let i = 0; i < 12; i++) {
-    await new Promise(r => setTimeout(r, 500));
-    try {
-      const st = await api('/api/status', {timeout: 5000});
-      if (st && st.key === expectKey) return true;
-    } catch (e) { /* 服务重启期间读不到状态是正常的 */ }
-  }
-  return false;
+async function cancelPendingKey(){
+  clearPendingKey();
+  toast('已放弃待保存的 Key');
 }
 
 async function generateKey(){
   try {
     const r = await api('/api/keygen', {method:'POST', body:'{}'});
     if (!r.ok) { toast(r.message || '生成失败'); return; }
-    el('set-key').value = r.secret_key || '';
-    KEY_PENDING = true;
+    // 私钥只留在内存，输入框保持空白：客户端要填的是公钥，混在一起最容易看错
+    PENDING_SECRET = r.secret_key || '';
     PENDING_PUBKEY = r.public_key || '';
-    el('key-preview').textContent = '新公钥：' + (r.public_key || '') + '（请点击「保存并重启」生效）';
-    toast('已生成新密钥对');
-  } catch (e) { toast('生成失败'); }
+    KEY_PENDING = true;
+    KEY_CHECK_STICKY = false;
+    el('set-key').value = '';
+    el('set-key').placeholder = '已暂存新生成的私钥（不会显示），点击「保存并重启」生效';
+    el('key-preview').innerHTML = '新生成 —— 客户端 Key（公钥）：<b class="mono">' + esc(r.public_key || '') +
+      '</b><br>私钥已暂存在内存，保存后会写入服务器配置。';
+    const btn = el('key-cancel'); if (btn) btn.style.display = '';
+    setKeyCheck('warn', '注意：待保存的不是现在页面上显示的 Key，保存并重启后才会变成上面这把。');
+    toast('已生成新密钥对，记得点「保存并重启」');
+  } catch (e) { toast('生成失败：' + ((e && e.message) || e)); }
 }
 
 async function clearKey(){
@@ -523,9 +634,13 @@ async function clearKey(){
   try {
     const r = await api('/api/config', {method:'POST', body: JSON.stringify({SERVER_KEY:'', restart:true})});
     toast(r.message || (r.ok ? '已恢复自动生成并重启' : '操作失败'));
-    if (r.ok) { KEY_PENDING = false; PENDING_PUBKEY = ''; el('set-key').value = ''; el('key-preview').textContent = ''; }
-    setTimeout(loadStatus, 3500);
-  } catch (e) { toast('操作失败'); }
+    if (r.ok) {
+      clearPendingKey();
+      KEY_CHECK_STICKY = false;
+      const st = await waitReady(true, '');
+      confirmKeyApplied((st && st.key) || '', '', true);
+    }
+  } catch (e) { toast('操作失败：' + ((e && e.message) || e)); }
 }
 
 async function loadLogs(){
@@ -542,8 +657,13 @@ el('addr-input').addEventListener('input', function () {
 });
 
 el('set-key').addEventListener('input', function () {
+  // 手动填写优先于「生成」的暂存值
   KEY_PENDING = !!this.value.trim();
-  PENDING_PUBKEY = '';  // 手动改过就不再按生成时的公钥校验
+  PENDING_SECRET = '';
+  PENDING_PUBKEY = '';
+  KEY_CHECK_STICKY = false;
+  el('key-preview').textContent = '';
+  const btn = el('key-cancel'); if (btn) btn.style.display = 'none';
 });
 
 document.querySelectorAll('#log-tabs button[data-log]').forEach(b => {
@@ -554,7 +674,7 @@ document.querySelectorAll('#log-tabs button[data-log]').forEach(b => {
 });
 
 loadStatus().then(() => { loadPeers(); loadLogs(); });
-setInterval(() => { loadStatus(); }, 10000);
+setInterval(() => { loadStatus({silent:true}); }, 10000);
 </script>
 </body>
 </html>
