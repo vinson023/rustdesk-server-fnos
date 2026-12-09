@@ -54,7 +54,8 @@ label.field span{display:block;font-size:12px;color:var(--muted);margin-bottom:4
 .switch{display:flex;align-items:center;gap:8px;font-size:13px;margin:8px 0;cursor:pointer}
 .switch input{width:15px;height:15px;accent-color:var(--accent)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.keyline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
+.keyline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)}
 .keyline .hint{margin:0}
 .keyline button{padding:3px 9px;font-size:12px}
 .keyline .sp{flex:1 1 auto}
@@ -117,6 +118,15 @@ tr:last-child td{border-bottom:none}
       <div class="hint warn" id="port-warn" style="display:none"></div>
       <label class="switch"><input type="checkbox" id="set-always-relay" />强制所有连接走中继（关闭 P2P）</label>
       <label class="switch"><input type="checkbox" id="set-ipv6" />展示 IPv6 接入地址</label>
+      <div class="keyline">
+        <span class="hint" id="key-source"></span>
+        <span class="sp"></span>
+        <button id="key-cancel" style="display:none" onclick="cancelPendingKey()">放弃</button>
+        <button onclick="clearKey()">恢复自动生成</button>
+        <button onclick="generateKey()">生成新密钥对</button>
+      </div>
+      <div class="hint" id="key-preview" style="margin:6px 0 0"></div>
+      <div class="hint" id="key-check" style="margin:6px 0 0"></div>
       <div class="btn-row">
         <button class="primary" onclick="saveConfig(true)">保存并重启</button>
         <button onclick="saveConfig(false)">仅保存</button>
@@ -135,15 +145,6 @@ tr:last-child td{border-bottom:none}
         <button onclick="copyText(document.getElementById('c-relay').textContent,'中继服务器')">复制</button></div>
       <div class="ipt"><div><span class="lbl">Key</span><span class="mono val" id="c-key">—</span></div>
         <button onclick="copyText(document.getElementById('c-key').textContent,'Key')">复制</button></div>
-      <div class="keyline">
-        <span class="hint" id="key-source"></span>
-        <span class="sp"></span>
-        <button id="key-cancel" style="display:none" onclick="cancelPendingKey()">放弃</button>
-        <button onclick="clearKey()">恢复自动生成</button>
-        <button onclick="generateKey()">生成新密钥对</button>
-      </div>
-      <div class="hint" id="key-preview" style="margin:6px 0 0"></div>
-      <div class="hint" id="key-check" style="margin:6px 0 0"></div>
       <div class="btn-row">
         <button class="primary" onclick="saveAddrDefault()">保存为默认地址</button>
         <button onclick="resetAddr()">恢复当前域名</button>
@@ -397,7 +398,7 @@ function render(){
 
   const s = st.settings || {};
   const kind = s.SERVER_KEY_KIND || 'auto';
-  el('key-source').textContent = '来源：' + (
+  el('key-source').textContent = '服务器 Key：' + (
     kind === 'secret' ? '自行生成'
     : kind === 'public' ? '仅公钥'
     : kind === 'text' ? '自定义文本'

@@ -164,7 +164,7 @@ appcenter-cli list | grep rustdesk
 - 端口连通自检（`rustdesk-utils doctor`，21114 自动忽略）
 - 已注册设备列表（读 `db_v2.sqlite3` 的 `peer` 表）
 - 日志查看（hbbs / hbbr / 管理页 / 生命周期）
-- 设置：中继地址、ID/中继端口、强制中继、是否展示 IPv6（对外地址与 Key 操作在「客户端配置」）
+- 设置：中继地址、ID/中继端口、服务器 Key（生成 / 恢复自动）、强制中继、是否展示 IPv6
 - 启动 / 停止 / 重启（写操作需网关注入的 `X-Trim-Isadmin: true`）
 
 后端只依赖 Python 标准库，通过 Unix Socket 提供服务，
@@ -172,7 +172,7 @@ appcenter-cli list | grep rustdesk
 
 ## 七、Key 与端口
 
-端口在「设置」里改，换 Key 在「客户端配置」里点按钮，保存后点「保存并重启」生效。
+端口和 Key 都在「设置」里改，保存后点「保存并重启」生效。
 
 **Key**
 
