@@ -98,66 +98,81 @@ def port_list(cfg):
     ]
 
 
+KEY_LABEL_RE = re.compile(
+    r"^(?:public\s*key|pub\s*key|pub|公钥|服务器公钥|secret\s*key|private\s*key|sk|私钥|服务器私钥)"
+    r"\s*[:：]\s*(.+)$", re.I)
+
+
+def decode_key_bytes(value):
+    """宽松解码 Key：标准 / URL-safe base64、有/无填充、十六进制都可以。
+
+    hbbs 自身用标准 base64 解码 64 字节私钥，所以这里统一转成带填充的
+    标准 base64 再交给它，避免 '-' '_' 或无填充的写法在服务侧失效。
+    """
+    s = re.sub(r"\s+", "", str(value or "")).replace("：", ":")
+    if not s:
+        raise ValueError("内容为空")
+    if re.fullmatch(r"[0-9a-fA-F]{64}", s):
+        return bytes.fromhex(s)
+    if re.fullmatch(r"[0-9a-fA-F]{128}", s):
+        return bytes.fromhex(s)
+    s = s.replace("-", "+").replace("_", "/")
+    s += "=" * ((-len(s)) % 4)
+    try:
+        return base64.b64decode(s, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("不是 base64 或十六进制")
+
+
 def parse_key(raw):
-    """解析用户填写的 Key。
+    """解析用户填写的 Key，返回 (传给 -k 的值, 对外公钥, 类型, 错误)。
 
-    接受三种写法：
-      1. 单独一个公钥（base64，解码后 32 字节）；
-      2. 单独一个私钥（base64，解码后 64 字节，sodiumoxide 布局为 seed+public）；
-      3. rustdesk-utils genkeypair 的两行输出（Public Key / Secret Key）。
-
-    返回 (要传给 -k 的值, 对外公钥, 类型, 错误)。优先使用私钥，
-    这样 hbbs 才能对 peer 身份做签名。
+    支持：
+      · 公钥 / 私钥的 base64（标准、URL-safe、无填充）或十六进制；
+      · rustdesk-utils genkeypair 的 Public Key / Secret Key 两行输出（中英文冒号均可）；
+      · hbbs 本身也允许的任意字符串 Key（视为普通文本 Key，无签名能力）。
+    若同时给出私钥和公钥，会校验两者是否匹配，优先返回私钥保留签名能力。
     """
     text = (raw or "").strip()
     if not text:
         return "", "", "auto", ""
 
-    pub, secret = "", ""
+    tokens = []
     for line in text.splitlines():
-        low = line.strip().lower()
-        if low.startswith("public key:"):
-            pub = line.split(":", 1)[1].strip()
-        elif low.startswith("secret key:") or low.startswith("private key:"):
-            secret = line.split(":", 1)[1].strip()
-    if not pub and not secret and "\n" not in text:
-        single = text
-        try:
-            decoded = base64.b64decode(single, validate=True)
-        except (binascii.Error, ValueError):
-            return "", "", "", "Key 必须是 base64 字符串，或 genkeypair 的输出"
-        if len(decoded) == 64:
-            secret = single
-        elif len(decoded) == 32:
-            pub = single
-        else:
-            return "", "", "", "Key 解码后应为 32 字节（公钥）或 64 字节（私钥）"
+        line = line.strip()
+        if not line:
+            continue
+        m = KEY_LABEL_RE.match(line)
+        if m:
+            line = m.group(1).strip()
+        if line:
+            tokens.append(line.split()[0])  # 容忍行尾备注
 
-    def decode(value, label):
+    pub = secret = plain = ""
+    for tok in tokens:
         try:
-            data = base64.b64decode(value, validate=True)
-        except (binascii.Error, ValueError):
-            raise ValueError("%s 不是合法的 base64" % label)
-        return data
+            data = decode_key_bytes(tok)
+        except ValueError:
+            if not plain and re.fullmatch(r"[A-Za-z0-9_@.=-]{6,256}", tok):
+                plain = tok
+            continue
+        if len(data) == 64 and not secret:
+            secret = base64.b64encode(data).decode("ascii")
+        elif len(data) == 32 and not pub:
+            pub = base64.b64encode(data).decode("ascii")
+
+    if not pub and not secret:
+        if plain:
+            return plain, plain, "text", ""
+        return "", "", "", "Key 应是 32 字节公钥 / 64 字节私钥的 base64（或十六进制），" \
+                          "或 genkeypair 的两行输出"
 
     derived = ""
     if secret:
-        try:
-            raw_secret = decode(secret, "私钥")
-        except ValueError as exc:
-            return "", "", "", str(exc)
-        if len(raw_secret) != 64:
-            return "", "", "", "私钥解码后必须是 64 字节"
+        raw_secret = base64.b64decode(secret)
         derived = base64.b64encode(raw_secret[32:]).decode("ascii")
-    if pub:
-        try:
-            raw_pub = decode(pub, "公钥")
-        except ValueError as exc:
-            return "", "", "", str(exc)
-        if len(raw_pub) != 32:
-            return "", "", "", "公钥解码后必须是 32 字节"
-        if derived and derived != pub:
-            return "", "", "", "公钥与私钥不匹配"
+    if pub and derived and derived != pub:
+        return "", "", "", "公钥与私钥不匹配，请核对后重新填写"
     if secret:
         return secret, derived, "secret", ""
     return pub, pub, "public", ""

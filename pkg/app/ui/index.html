@@ -88,23 +88,38 @@ tr:last-child td{border-bottom:none}
   <header>
     <h1>RustDesk Server</h1>
     <span class="ver" id="ver"></span>
+    <span class="ver" id="arch"></span>
     <div class="pills">
       <span class="pill"><i class="dot" id="d-hbbs"></i>hbbs <em id="s-hbbs" style="font-style:normal"></em></span>
       <span class="pill"><i class="dot" id="d-hbbr"></i>hbbr <em id="s-hbbr" style="font-style:normal"></em></span>
       <span class="pill" id="peer-pill">设备 0</span>
+      <button onclick="loadStatus()" title="刷新状态">刷新状态</button>
     </div>
   </header>
 
   <div class="grid">
     <section class="card">
-      <h2>服务器信息</h2>
-      <div class="keybox"><span class="k">公钥 Key</span><div class="mono" id="key">—</div></div>
-      <div class="row"><span class="k">Key 来源</span><span class="v" id="key-source">—</span></div>
-      <div class="row"><span class="k">地址</span><span class="v" id="ep">—</span></div>
-      <div class="row"><span class="k">架构</span><span class="v" id="arch">—</span></div>
+      <h2>设置</h2>
+      <div class="hint" style="margin:0 0 10px">服务器地址在右侧「客户端配置」中设置，保存后作为默认值。</div>
+      <label class="field"><span>中继地址（可选，留空自动同 ID 服务器；不要带端口）</span>
+        <input type="text" id="set-relay" placeholder="例如 nas.example.com 或 [2001:db8::1]" /></label>
+      <label class="field"><span>ID 服务端口 hbbs（默认 21116；自动附带 TCP ${PORT-1} 与 TCP ${PORT+2}）</span>
+        <input type="number" id="set-hbbs-port" min="3" max="65533" placeholder="21116" /></label>
+      <label class="field"><span>中继端口 hbbr（默认 21117；自动附带 TCP ${PORT+2}）</span>
+        <input type="number" id="set-hbbr-port" min="3" max="65533" placeholder="21117" /></label>
+      <div class="hint warn" id="port-warn" style="display:none"></div>
+      <label class="field" style="margin-top:10px"><span>自定义服务器 Key（留空保持当前；填公钥或私钥，私钥可保留签名能力）</span>
+        <input type="text" id="set-key" class="mono" placeholder="留空 = 不修改；支持公钥 / 私钥 / genkeypair 输出" /></label>
+      <div class="hint" id="key-source" style="margin:0 0 6px"></div>
+      <div class="hint" id="key-preview" style="margin:0 0 8px"></div>
+      <div class="hint" style="margin:0 0 8px">支持带填充或无填充的 base64、URL-safe 字符（<span class="mono">-</span> / <span class="mono">_</span>）、十六进制，以及 <span class="mono">Public Key: / Secret Key:</span> 两行输出；hbbs 允许的普通文本 Key 亦可。</div>
+      <label class="switch"><input type="checkbox" id="set-always-relay" />强制所有连接走中继（关闭 P2P）</label>
+      <label class="switch"><input type="checkbox" id="set-ipv6" />展示 IPv6 接入地址</label>
       <div class="btn-row">
-        <button onclick="copyText(document.getElementById('key').textContent,'公钥')">复制公钥</button>
-        <button onclick="loadStatus()">刷新状态</button>
+        <button class="primary" onclick="saveConfig(true)">保存并重启</button>
+        <button onclick="saveConfig(false)">仅保存</button>
+        <button onclick="generateKey()">生成新密钥对</button>
+        <button onclick="clearKey()">恢复自动生成</button>
       </div>
     </section>
 
@@ -136,29 +151,6 @@ tr:last-child td{border-bottom:none}
       </div>
       <pre id="doctor-out" style="display:none"></pre>
       <div class="hint" id="doctor-msg"></div>
-    </section>
-
-    <section class="card">
-      <h2>设置</h2>
-      <div class="hint" style="margin:0 0 10px">服务器地址在左上方「客户端配置」中设置，保存后作为默认值。</div>
-      <label class="field"><span>中继地址（可选，留空自动同 ID 服务器；不要带端口）</span>
-        <input type="text" id="set-relay" placeholder="例如 nas.example.com 或 [2001:db8::1]" /></label>
-      <label class="field"><span>ID 服务端口 hbbs（默认 21116；自动附带 TCP ${PORT-1} 与 TCP ${PORT+2}）</span>
-        <input type="number" id="set-hbbs-port" min="3" max="65533" placeholder="21116" /></label>
-      <label class="field"><span>中继端口 hbbr（默认 21117；自动附带 TCP ${PORT+2}）</span>
-        <input type="number" id="set-hbbr-port" min="3" max="65533" placeholder="21117" /></label>
-      <div class="hint warn" id="port-warn" style="display:none"></div>
-      <label class="field" style="margin-top:10px"><span>自定义服务器 Key（留空保持当前；填公钥或私钥，私钥可保留签名能力）</span>
-        <input type="text" id="set-key" class="mono" placeholder="留空 = 不修改；生成新密钥对后会自动填入这里" /></label>
-      <div class="hint" id="key-preview" style="margin:0 0 8px"></div>
-      <label class="switch"><input type="checkbox" id="set-always-relay" />强制所有连接走中继（关闭 P2P）</label>
-      <label class="switch"><input type="checkbox" id="set-ipv6" />展示 IPv6 接入地址</label>
-      <div class="btn-row">
-        <button class="primary" onclick="saveConfig(true)">保存并重启</button>
-        <button onclick="saveConfig(false)">仅保存</button>
-        <button onclick="generateKey()">生成新密钥对</button>
-        <button onclick="clearKey()">恢复自动生成</button>
-      </div>
     </section>
 
     <section class="card" style="grid-column:1/-1">
@@ -292,7 +284,6 @@ function updateClientConfig(st){
   el('c-id').textContent = hostPort(host, idPort) || '—';
   el('c-relay').textContent = relayValue(st) || '—';
   el('c-key').textContent = st.key || '—';
-  el('ep').textContent = hostPort(host, idPort) || '—';
   const warn = el('addr-warn');
   if (warn) {
     if (host && isIpAddr(host)) {
@@ -350,7 +341,7 @@ function fmtDur(ts){
 function render(){
   const st = STATE; if (!st) return;
   el('ver').textContent = 'v' + st.app_version;
-  el('arch').textContent = st.arch || '—';
+  el('arch').textContent = st.arch ? ('· ' + st.arch) : '';
 
   const hbbs = st.services.hbbs, hbbr = st.services.hbbr;
   el('d-hbbs').className = 'dot ' + (hbbs.running ? 'on' : 'off');
@@ -359,13 +350,15 @@ function render(){
   el('s-hbbr').textContent = hbbr.running ? fmtDur(hbbr.started_at) : '未运行';
   el('peer-pill').textContent = '设备 ' + st.peers;
 
-  el('key').textContent = st.key || '启动后生成';
   el('c-key').textContent = st.key || '—';
 
   const s = st.settings || {};
   const kind = s.SERVER_KEY_KIND || 'auto';
-  el('key-source').textContent = kind === 'secret' ? '手动设置（私钥，已启用签名）'
-    : kind === 'public' ? '手动设置（仅公钥，无签名）' : '自动生成（id_ed25519）';
+  el('key-source').textContent = '当前 Key 来源：' + (
+    kind === 'secret' ? '手动设置（私钥，已启用签名）'
+    : kind === 'public' ? '手动设置（仅公钥，无签名）'
+    : kind === 'text' ? '手动设置（普通文本 Key）'
+    : '自动生成（id_ed25519）');
 
   HOSTS = st.hosts || [];
   if (!ADDR_MANUAL || !ADDR) ADDR = autoAddr(st);
