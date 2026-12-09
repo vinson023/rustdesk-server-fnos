@@ -191,6 +191,7 @@ let HOSTS = [];
 let ADDR = '';          // 当前用于生成客户端配置的地址
 let ADDR_MANUAL = false; // 用户手动改过则为 true
 let ACTIVE_LOG = 'hbbs';
+let KEY_PENDING = false; // 已生成但尚未保存的 Key，避免定时刷新把它清掉
 
 function el(id){ return document.getElementById(id); }
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
@@ -374,7 +375,7 @@ function render(){
   el('set-relay').value = s.RELAY_HOST || '';
   if (document.activeElement !== el('set-hbbs-port')) el('set-hbbs-port').value = s.HBBS_PORT || 21116;
   if (document.activeElement !== el('set-hbbr-port')) el('set-hbbr-port').value = s.HBBR_PORT || 21117;
-  if (document.activeElement !== el('set-key')) el('set-key').value = '';
+  if (!KEY_PENDING && document.activeElement !== el('set-key')) el('set-key').value = '';
   el('set-always-relay').checked = !!s.ALWAYS_RELAY;
   el('set-ipv6').checked = !!s.IPV6_ENABLE;
 
@@ -452,8 +453,8 @@ async function saveConfig(restart){
   try {
     const r = await api('/api/config', {method:'POST', body: JSON.stringify(body)});
     toast(r.message || (r.ok ? '已保存' : '保存失败'));
-    if (r.ok) el('set-key').value = '';
-    setTimeout(loadStatus, restart ? 5000 : 300);
+    if (r.ok) { KEY_PENDING = false; el('set-key').value = ''; el('key-preview').textContent = ''; }
+    setTimeout(loadStatus, restart ? 1200 : 300);
   } catch (e) { toast('保存失败'); }
 }
 
@@ -462,6 +463,7 @@ async function generateKey(){
     const r = await api('/api/keygen', {method:'POST', body:'{}'});
     if (!r.ok) { toast(r.message || '生成失败'); return; }
     el('set-key').value = r.secret_key || '';
+    KEY_PENDING = true;
     el('key-preview').textContent = '新公钥：' + (r.public_key || '') + '（请点击「保存并重启」生效）';
     toast('已生成新密钥对');
   } catch (e) { toast('生成失败'); }
@@ -472,7 +474,8 @@ async function clearKey(){
   try {
     const r = await api('/api/config', {method:'POST', body: JSON.stringify({SERVER_KEY:'', restart:true})});
     toast(r.message || (r.ok ? '已恢复自动生成并重启' : '操作失败'));
-    setTimeout(loadStatus, 5000);
+    if (r.ok) { KEY_PENDING = false; el('set-key').value = ''; el('key-preview').textContent = ''; }
+    setTimeout(loadStatus, 1200);
   } catch (e) { toast('操作失败'); }
 }
 

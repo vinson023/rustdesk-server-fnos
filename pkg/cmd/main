@@ -220,8 +220,9 @@ $(tail -n 10 "${LOG_DIR}/ui.log" 2>/dev/null)"
 }
 
 start_app() {
+    local include_ui="${1:-true}"
     if core_running; then
-        start_ui
+        [ "$include_ui" = "true" ] && start_ui
         return 0
     fi
     ensure_dirs
@@ -272,13 +273,14 @@ $(tail -n 8 "${LOG_DIR}/hbbs.log" 2>/dev/null)"
 $(tail -n 8 "${LOG_DIR}/hbbr.log" 2>/dev/null)"
     fi
 
-    start_ui
+    [ "$include_ui" = "true" ] && start_ui
     log "RustDesk Server 已启动"
 }
 
 stop_app() {
-    local name pid pids="" alive i=0
+    local name pid pids="" alive i=0 include_ui="${1:-true}"
     for name in ui hbbs hbbr; do
+        if [ "$name" = "ui" ] && [ "$include_ui" != "true" ]; then continue; fi
         pid="$(read_pid "$name")" || { rm -f "${RUN_DIR}/${name}.pid"; continue; }
         pids="$pids $pid"
         log "停止 ${name} (pid ${pid})"
@@ -309,7 +311,12 @@ stop_app() {
         pkill -x hbbr 2>/dev/null || true
     fi
 
-    rm -f "${RUN_DIR}"/*.pid "$SOCKET"
+    if [ "$include_ui" = "true" ]; then
+        rm -f "${RUN_DIR}"/*.pid "$SOCKET"
+    else
+        # 管理页自己发起的重启：保留 UI 的 pid 与 socket，避免请求被中断
+        rm -f "${RUN_DIR}/hbbs.pid" "${RUN_DIR}/hbbr.pid"
+    fi
     log "RustDesk Server 已停止"
 }
 
@@ -323,6 +330,17 @@ case "$1" in
     restart)
         stop_app
         start_app
+        ;;
+    # 管理页内部调用：只重启 hbbs/hbbr，保留管理页进程与 socket
+    stop-core)
+        stop_app false
+        ;;
+    start-core)
+        start_app false
+        ;;
+    restart-core)
+        stop_app false
+        start_app false
         ;;
     status)
         if core_running && ui_running; then

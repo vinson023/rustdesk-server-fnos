@@ -17,7 +17,6 @@ import socketserver
 import sqlite3
 import subprocess
 import sys
-import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
@@ -436,12 +435,6 @@ def tail_log(name, lines):
         return ""
 
 
-def delayed_action(action):
-    """等 HTTP 响应发出后再停服/重启，避免管理页把自己杀掉导致前端误判失败。"""
-    time.sleep(0.6)
-    cmd_main(action)
-
-
 def cmd_main(action):
     path = CFG.get("cmd_script") or os.path.join(
         "/var/apps", os.environ.get("TRIM_APPNAME", "rustdesk-server"), "cmd", "main")
@@ -682,19 +675,18 @@ class Handler(BaseHTTPRequestHandler):
             restart = body.get("restart") is True
             msg = "配置已保存"
             if restart:
-                threading.Thread(target=delayed_action, args=("restart",), daemon=True).start()
-                msg = "配置已保存，服务正在重启"
+                # 只重启 hbbs/hbbr，管理页进程保持不动，避免响应被自己的重启打断
+                ok, out = cmd_main("restart-core")
+                msg = "配置已保存，服务已重启" if ok else "配置已保存，但服务重启失败：%s" % out
             return self.send_json({"ok": True, "message": msg})
 
         if path == "/api/action":
             body = read_json_body(self)
             action = str(body.get("action") or "")
             if action in ("start", "stop", "restart"):
-                if action in ("stop", "restart"):
-                    threading.Thread(target=delayed_action, args=(action,), daemon=True).start()
-                    return self.send_json({"ok": True, "message": "服务正在%s" % ("停止" if action == "stop" else "重启")})
-                ok, out = cmd_main(action)
-                return self.send_json({"ok": ok, "message": out or ("已执行 %s" % action)})
+                ok, out = cmd_main(action + "-core")
+                label = {"start": "启动", "stop": "停止", "restart": "重启"}[action]
+                return self.send_json({"ok": ok, "message": out or ("已%s服务" % label)})
             return self.send_json({"ok": False, "message": "不支持的操作"}, 400)
 
         return self.send_json({"error": "not found"}, 404)
