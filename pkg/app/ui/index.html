@@ -192,6 +192,7 @@ let ADDR = '';          // 当前用于生成客户端配置的地址
 let ADDR_MANUAL = false; // 用户手动改过则为 true
 let ACTIVE_LOG = 'hbbs';
 let KEY_PENDING = false; // 已生成但尚未保存的 Key，避免定时刷新把它清掉
+let PENDING_PUBKEY = ''; // 待保存 Key 对应的公钥，用于响应丢失时回读确认
 
 function el(id){ return document.getElementById(id); }
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
@@ -217,8 +218,30 @@ function copyText(text, label){
 }
 
 async function api(path, opts){
-  const res = await fetch(BASE + path, Object.assign({headers:{'Content-Type':'application/json'}}, opts || {}));
-  return res.json();
+  const o = Object.assign({headers:{'Content-Type':'application/json'}}, opts || {});
+  const tries = o.method === 'POST' ? 2 : 1;
+  let lastErr = null;
+  for (let i = 0; i < tries; i++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), o.timeout || 15000);
+    try {
+      const res = await fetch(BASE + path, Object.assign({}, o, {signal: ctrl.signal}));
+      const text = await res.text();
+      let data = {};
+      if (text) {
+        try { data = JSON.parse(text); }
+        catch (e) { throw new Error('HTTP ' + res.status + '：' + text.slice(0, 60)); }
+      }
+      if (!res.ok) throw new Error(data.message || data.error || ('HTTP ' + res.status));
+      return data;
+    } catch (e) {
+      lastErr = e.name === 'AbortError' ? new Error('请求超时') : e;
+      if (i + 1 < tries) await new Promise(r => setTimeout(r, 400));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr || new Error('请求失败');
 }
 
 function bareHost(h){
@@ -450,12 +473,37 @@ async function saveConfig(restart){
   };
   const key = el('set-key').value.trim();
   if (key) body.SERVER_KEY = key;   // 留空表示不修改，避免刷新后误清空
+  const expectKey = key ? PENDING_PUBKEY : '';
   try {
     const r = await api('/api/config', {method:'POST', body: JSON.stringify(body)});
     toast(r.message || (r.ok ? '已保存' : '保存失败'));
-    if (r.ok) { KEY_PENDING = false; el('set-key').value = ''; el('key-preview').textContent = ''; }
+    if (r.ok) {
+      KEY_PENDING = false; PENDING_PUBKEY = '';
+      el('set-key').value = ''; el('key-preview').textContent = '';
+    }
     setTimeout(loadStatus, restart ? 3500 : 300);
-  } catch (e) { toast('保存失败'); }
+  } catch (e) {
+    // 请求可能已经到达服务端，只是响应在中途丢了：回读状态确认真实结果
+    if (expectKey && await confirmSaved(expectKey)) {
+      toast('配置已保存' + (restart ? '，服务正在重启' : ''));
+      KEY_PENDING = false; PENDING_PUBKEY = '';
+      el('set-key').value = ''; el('key-preview').textContent = '';
+      setTimeout(loadStatus, restart ? 3500 : 300);
+    } else {
+      toast('保存失败：' + ((e && e.message) || e));
+    }
+  }
+}
+
+async function confirmSaved(expectKey){
+  for (let i = 0; i < 12; i++) {
+    await new Promise(r => setTimeout(r, 500));
+    try {
+      const st = await api('/api/status', {timeout: 5000});
+      if (st && st.key === expectKey) return true;
+    } catch (e) { /* 服务重启期间读不到状态是正常的 */ }
+  }
+  return false;
 }
 
 async function generateKey(){
@@ -464,6 +512,7 @@ async function generateKey(){
     if (!r.ok) { toast(r.message || '生成失败'); return; }
     el('set-key').value = r.secret_key || '';
     KEY_PENDING = true;
+    PENDING_PUBKEY = r.public_key || '';
     el('key-preview').textContent = '新公钥：' + (r.public_key || '') + '（请点击「保存并重启」生效）';
     toast('已生成新密钥对');
   } catch (e) { toast('生成失败'); }
@@ -474,7 +523,7 @@ async function clearKey(){
   try {
     const r = await api('/api/config', {method:'POST', body: JSON.stringify({SERVER_KEY:'', restart:true})});
     toast(r.message || (r.ok ? '已恢复自动生成并重启' : '操作失败'));
-    if (r.ok) { KEY_PENDING = false; el('set-key').value = ''; el('key-preview').textContent = ''; }
+    if (r.ok) { KEY_PENDING = false; PENDING_PUBKEY = ''; el('set-key').value = ''; el('key-preview').textContent = ''; }
     setTimeout(loadStatus, 3500);
   } catch (e) { toast('操作失败'); }
 }
@@ -490,6 +539,11 @@ async function loadLogs(){
 
 el('addr-input').addEventListener('input', function () {
   setAddr(this.value, true);
+});
+
+el('set-key').addEventListener('input', function () {
+  KEY_PENDING = !!this.value.trim();
+  PENDING_PUBKEY = '';  // 手动改过就不再按生成时的公钥校验
 });
 
 document.querySelectorAll('#log-tabs button[data-log]').forEach(b => {

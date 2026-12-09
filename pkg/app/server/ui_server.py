@@ -69,6 +69,16 @@ def etc_dir():
     return CFG["etc_dir"]
 
 
+def log_ui(msg):
+    """把关键操作写进 ui.log，便于用户反馈时定位问题。"""
+    try:
+        os.makedirs(log_dir(), exist_ok=True)
+        with open(os.path.join(log_dir(), "ui.log"), "a", encoding="utf-8") as f:
+            f.write("%s - %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+    except OSError:
+        pass
+
+
 def settings_path():
     return os.path.join(CFG["etc_dir"], "settings.env")
 
@@ -634,8 +644,19 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({"error": "not found"}, 404)
 
     def do_POST(self):
+        try:
+            return self.route_post()
+        except Exception as exc:
+            log_ui("POST %s 异常: %r" % (self.path, exc))
+            try:
+                self.send_json({"ok": False, "message": "服务端异常：%s" % exc}, 500)
+            except Exception:
+                pass
+
+    def route_post(self):
         path = self.route_path()
         if not self.is_admin():
+            log_ui("POST %s 被拒绝：非管理员" % path)
             return self.send_json({"error": "需要 NAS 管理员权限"}, 403)
 
         if path == "/api/doctor":
@@ -678,7 +699,13 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 write_settings(cfg)
             except Exception as exc:
+                log_ui("配置写入失败: %r" % exc)
                 return self.send_json({"ok": False, "message": "写入失败：%s" % exc}, 500)
+            log_ui("配置已保存: key=%s ports=%s/%s restart=%s" % (
+                "set" if (cfg.get("SERVER_KEY") or "").strip() else "auto",
+                cfg.get("HBBS_PORT") or DEFAULT_HBBS_PORT,
+                cfg.get("HBBR_PORT") or DEFAULT_HBBR_PORT,
+                body.get("restart") is True))
             restart = body.get("restart") is True
             msg = "配置已保存"
             if restart:
