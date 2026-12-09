@@ -46,9 +46,9 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.primary:hover{filter:brightness(1.06);color:#fff}
 button:disabled{opacity:.55;cursor:not-allowed}
 .btn-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-input[type=text]{font:inherit;font-size:13px;padding:7px 10px;border-radius:8px;
+input[type=text],input[type=number]{font:inherit;font-size:13px;padding:7px 10px;border-radius:8px;
   border:1px solid var(--line);background:var(--card);color:var(--fg);width:100%}
-input[type=text]:focus{outline:none;border-color:var(--accent)}
+input[type=text]:focus,input[type=number]:focus{outline:none;border-color:var(--accent)}
 label.field{display:block;margin-bottom:10px}
 label.field span{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
 .switch{display:flex;align-items:center;gap:8px;font-size:13px;margin:8px 0;cursor:pointer}
@@ -99,6 +99,7 @@ tr:last-child td{border-bottom:none}
     <section class="card">
       <h2>服务器信息</h2>
       <div class="keybox"><span class="k">公钥 Key</span><div class="mono" id="key">—</div></div>
+      <div class="row"><span class="k">Key 来源</span><span class="v" id="key-source">—</span></div>
       <div class="row"><span class="k">地址</span><span class="v" id="ep">—</span></div>
       <div class="row"><span class="k">架构</span><span class="v" id="arch">—</span></div>
       <div class="btn-row">
@@ -123,7 +124,7 @@ tr:last-child td{border-bottom:none}
         <button class="primary" onclick="saveAddrDefault()">保存为默认地址</button>
         <button onclick="resetAddr()">恢复当前域名</button>
       </div>
-      <div class="hint">IP 地址可能随网络变化，建议填写固定域名（飞牛的远程访问域名 / DDNS）。公网使用还需在路由器把 <b>21115-21119 TCP</b> 与 <b>21116 UDP</b> 映射到本机；IPv6 直连通常无需映射，但需放行防火墙。</div>
+      <div class="hint">IP 地址可能随网络变化，建议填写固定域名（飞牛的远程访问域名 / DDNS）。「中继服务器」会按当前端口设置自动补全为 <b>地址:端口</b>。公网使用需按管理页「端口」表放行 TCP/UDP；若改过端口，记得同步更新路由器映射和防火墙。</div>
     </section>
 
     <section class="card">
@@ -140,13 +141,23 @@ tr:last-child td{border-bottom:none}
     <section class="card">
       <h2>设置</h2>
       <div class="hint" style="margin:0 0 10px">服务器地址在左上方「客户端配置」中设置，保存后作为默认值。</div>
-      <label class="field"><span>中继地址（可选，留空自动同 ID 服务器）</span>
-        <input type="text" id="set-relay" placeholder="留空即自动" /></label>
+      <label class="field"><span>中继地址（可选，留空自动同 ID 服务器；不要带端口）</span>
+        <input type="text" id="set-relay" placeholder="例如 nas.example.com 或 [2001:db8::1]" /></label>
+      <label class="field"><span>ID 服务端口 hbbs（默认 21116；自动附带 TCP ${PORT-1} 与 TCP ${PORT+2}）</span>
+        <input type="number" id="set-hbbs-port" min="3" max="65533" placeholder="21116" /></label>
+      <label class="field"><span>中继端口 hbbr（默认 21117；自动附带 TCP ${PORT+2}）</span>
+        <input type="number" id="set-hbbr-port" min="3" max="65533" placeholder="21117" /></label>
+      <div class="hint warn" id="port-warn" style="display:none"></div>
+      <label class="field" style="margin-top:10px"><span>自定义服务器 Key（留空保持当前；填公钥或私钥，私钥可保留签名能力）</span>
+        <input type="text" id="set-key" class="mono" placeholder="留空 = 不修改；生成新密钥对后会自动填入这里" /></label>
+      <div class="hint" id="key-preview" style="margin:0 0 8px"></div>
       <label class="switch"><input type="checkbox" id="set-always-relay" />强制所有连接走中继（关闭 P2P）</label>
       <label class="switch"><input type="checkbox" id="set-ipv6" />展示 IPv6 接入地址</label>
       <div class="btn-row">
         <button class="primary" onclick="saveConfig(true)">保存并重启</button>
         <button onclick="saveConfig(false)">仅保存</button>
+        <button onclick="generateKey()">生成新密钥对</button>
+        <button onclick="clearKey()">恢复自动生成</button>
       </div>
     </section>
 
@@ -231,6 +242,37 @@ function autoAddr(st){
   return (st && st.settings && st.settings.PUBLIC_HOST ? st.settings.PUBLIC_HOST : '').trim() || loginHost();
 }
 
+// 中继地址输入框只保留主机部分，端口由「中继端口」设置统一决定
+function relayHostOnly(h){
+  h = String(h == null ? '' : h).trim();
+  if (h.charAt(0) === '[') {
+    const i = h.indexOf(']');
+    return i >= 0 ? h.slice(0, i + 1) : h;
+  }
+  const colons = (h.match(/:/g) || []).length;
+  if (colons >= 2) return '[' + h + ']';          // 裸 IPv6
+  if (colons === 1) {
+    const parts = h.split(':');
+    if (/^\d+$/.test(parts[1])) return parts[0];  // host:旧端口
+  }
+  return h;
+}
+
+function hostPort(h, port){
+  h = String(h == null ? '' : h).trim();
+  if (!h) return '';
+  if (h.charAt(0) === '[') return h + ':' + port;
+  if (h.indexOf(':') >= 0) return '[' + h + ']:' + port;
+  return h + ':' + port;
+}
+
+function relayValue(st){
+  const s = (st && st.settings) || {};
+  const port = Number(s.HBBR_PORT) || 21117;
+  const configured = relayHostOnly(s.RELAY_HOST);
+  return hostPort(configured || bareHost(ADDR), port);
+}
+
 function setAddr(value, manual){
   ADDR = bareHost(value);
   ADDR_MANUAL = !!manual;
@@ -245,11 +287,12 @@ function isIpAddr(h){
 
 function updateClientConfig(st){
   const host = bareHost(ADDR);
-  el('c-id').textContent = host || '—';
-  const relay = (st.settings.RELAY_HOST || '').trim() || host;
-  el('c-relay').textContent = relay || '—';
+  const s = st.settings || {};
+  const idPort = Number(s.HBBS_PORT) || 21116;
+  el('c-id').textContent = hostPort(host, idPort) || '—';
+  el('c-relay').textContent = relayValue(st) || '—';
   el('c-key').textContent = st.key || '—';
-  el('ep').textContent = host || '—';
+  el('ep').textContent = hostPort(host, idPort) || '—';
   const warn = el('addr-warn');
   if (warn) {
     if (host && isIpAddr(host)) {
@@ -319,6 +362,11 @@ function render(){
   el('key').textContent = st.key || '启动后生成';
   el('c-key').textContent = st.key || '—';
 
+  const s = st.settings || {};
+  const kind = s.SERVER_KEY_KIND || 'auto';
+  el('key-source').textContent = kind === 'secret' ? '手动设置（私钥，已启用签名）'
+    : kind === 'public' ? '手动设置（仅公钥，无签名）' : '自动生成（id_ed25519）';
+
   HOSTS = st.hosts || [];
   if (!ADDR_MANUAL || !ADDR) ADDR = autoAddr(st);
   const inp = el('addr-input');
@@ -330,9 +378,25 @@ function render(){
     '<tr><td class="mono">' + esc(p.port) + '</td><td><span class="tag">' + esc(p.proto) +
     '</span></td><td>' + esc(p.desc) + '</td></tr>').join('');
 
-  el('set-relay').value = st.settings.RELAY_HOST || '';
-  el('set-always-relay').checked = !!st.settings.ALWAYS_RELAY;
-  el('set-ipv6').checked = !!st.settings.IPV6_ENABLE;
+  el('set-relay').value = s.RELAY_HOST || '';
+  if (document.activeElement !== el('set-hbbs-port')) el('set-hbbs-port').value = s.HBBS_PORT || 21116;
+  if (document.activeElement !== el('set-hbbr-port')) el('set-hbbr-port').value = s.HBBR_PORT || 21117;
+  if (document.activeElement !== el('set-key')) el('set-key').value = '';
+  el('set-always-relay').checked = !!s.ALWAYS_RELAY;
+  el('set-ipv6').checked = !!s.IPV6_ENABLE;
+
+  const pw = el('port-warn');
+  const customPort = Number(s.HBBS_PORT || 21116) !== 21116 || Number(s.HBBR_PORT || 21117) !== 21117;
+  if (pw) {
+    pw.style.display = customPort ? 'block' : 'none';
+    if (customPort) {
+      pw.textContent = '当前使用自定义端口：ID ' + (s.HBBS_PORT || 21116) +
+        '（附带 TCP ' + (Number(s.HBBS_PORT || 21116) - 1) + ' / ' + (Number(s.HBBS_PORT || 21116) + 2) +
+        '）、中继 ' + (s.HBBR_PORT || 21117) + '（附带 TCP ' + (Number(s.HBBR_PORT || 21117) + 2) +
+        '）。请同步放行防火墙 / 端口映射；客户端不会自动推导非 21117 的中继端口，' +
+        '建议把「中继地址」填为对外域名，或手动填写 ' + hostPort(bareHost(ADDR), Number(s.HBBR_PORT) || 21117) + '。';
+    }
+  }
 }
 
 async function loadStatus(){
@@ -366,7 +430,7 @@ async function runDoctor(){
   host = host.replace(/^\[|\]$/g, '');
   if (!host) { toast('请填写检测地址'); return; }
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 检测中';
-  msg.textContent = '正在探测 ' + host + ' 的 21115-21119 端口，最多 45 秒…';
+  msg.textContent = '正在探测 ' + host + ' 的当前配置端口，最多 25 秒…';
   try {
     const r = await api('/api/doctor', {method:'POST', body: JSON.stringify({host})});
     out.style.display = 'block';
@@ -384,15 +448,39 @@ async function saveConfig(restart){
   const body = {
     PUBLIC_HOST: bareHost(ADDR),
     RELAY_HOST: el('set-relay').value.trim(),
+    HBBS_PORT: el('set-hbbs-port').value.trim(),
+    HBBR_PORT: el('set-hbbr-port').value.trim(),
     ALWAYS_RELAY: el('set-always-relay').checked,
     IPV6_ENABLE: el('set-ipv6').checked,
     restart: !!restart
   };
+  const key = el('set-key').value.trim();
+  if (key) body.SERVER_KEY = key;   // 留空表示不修改，避免刷新后误清空
   try {
     const r = await api('/api/config', {method:'POST', body: JSON.stringify(body)});
     toast(r.message || (r.ok ? '已保存' : '保存失败'));
-    setTimeout(loadStatus, restart ? 2500 : 300);
+    if (r.ok) el('set-key').value = '';
+    setTimeout(loadStatus, restart ? 5000 : 300);
   } catch (e) { toast('保存失败'); }
+}
+
+async function generateKey(){
+  try {
+    const r = await api('/api/keygen', {method:'POST', body:'{}'});
+    if (!r.ok) { toast(r.message || '生成失败'); return; }
+    el('set-key').value = r.secret_key || '';
+    el('key-preview').textContent = '新公钥：' + (r.public_key || '') + '（请点击「保存并重启」生效）';
+    toast('已生成新密钥对');
+  } catch (e) { toast('生成失败'); }
+}
+
+async function clearKey(){
+  if (!confirm('将恢复使用数据目录里自动生成的 Key（若还没有则首次启动创建）。请核对客户端填的 Key 是否一致。确定继续？')) return;
+  try {
+    const r = await api('/api/config', {method:'POST', body: JSON.stringify({SERVER_KEY:'', restart:true})});
+    toast(r.message || (r.ok ? '已恢复自动生成并重启' : '操作失败'));
+    setTimeout(loadStatus, 5000);
+  } catch (e) { toast('操作失败'); }
 }
 
 async function loadLogs(){

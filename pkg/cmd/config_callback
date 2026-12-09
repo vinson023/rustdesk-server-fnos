@@ -10,6 +10,20 @@ SETTINGS="${ETC_DIR}/settings.env"
 CMD_DIR="/var/apps/${APPNAME}/cmd"
 
 sanitize() { printf '%s' "${1:-}" | tr -d '\r\n' | tr -cd 'A-Za-z0-9.:_/ []-' | tr -d ' '; }
+sanitize_key() {
+    local v
+    v="$(printf '%s' "${1:-}" | tr -d '\r' | grep -m1 . 2>/dev/null || true)"
+    printf '%s' "$v" | tr -cd 'A-Za-z0-9+/=:_-'
+}
+valid_port() {
+    case "${1:-}" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$1" -ge 3 ] && [ "$1" -le 65533 ]
+}
+normalize_port() {
+    if valid_port "$1"; then printf '%s' "$1"; else printf '%s' "$2"; fi
+}
 as_bool() {
     case "$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')" in
         true|1|yes|y|on) printf 'true' ;;
@@ -18,16 +32,42 @@ as_bool() {
 }
 
 mkdir -p "$ETC_DIR" 2>/dev/null || true
+
+# 向导未提供的项沿用旧值，避免打开一次「应用设置」就把管理页里改过的 Key/端口冲掉。
+old_value() { sed -n "s/^$1=//p" "$SETTINGS" 2>/dev/null | head -n 1; }
+OLD_SERVER_KEY="$(old_value SERVER_KEY)"
+OLD_HBBS_PORT="$(old_value HBBS_PORT)"
+OLD_HBBR_PORT="$(old_value HBBR_PORT)"
+if [ "${wizard_key+set}" = set ]; then
+    NEW_SERVER_KEY="$(sanitize_key "${wizard_key:-}")"
+else
+    NEW_SERVER_KEY="$OLD_SERVER_KEY"
+fi
+if [ "${wizard_hbbs_port+set}" = set ]; then
+    NEW_HBBS_PORT="$(normalize_port "${wizard_hbbs_port:-}" 21116)"
+else
+    NEW_HBBS_PORT="$(normalize_port "$OLD_HBBS_PORT" 21116)"
+fi
+if [ "${wizard_hbbr_port+set}" = set ]; then
+    NEW_HBBR_PORT="$(normalize_port "${wizard_hbbr_port:-}" 21117)"
+else
+    NEW_HBBR_PORT="$(normalize_port "$OLD_HBBR_PORT" 21117)"
+fi
+
 {
     echo "# 由飞牛应用配置向导生成；如需修改请使用「应用设置」中的配置向导"
     echo "PUBLIC_HOST=$(sanitize "${wizard_public_host:-}")"
     echo "RELAY_HOST=$(sanitize "${wizard_relay_host:-}")"
     echo "ALWAYS_RELAY=$(as_bool "${wizard_always_relay:-false}")"
     echo "IPV6_ENABLE=$(as_bool "${wizard_ipv6_enable:-true}")"
+    echo "SERVER_KEY=${NEW_SERVER_KEY}"
+    echo "HBBS_PORT=${NEW_HBBS_PORT}"
+    echo "HBBR_PORT=${NEW_HBBR_PORT}"
 } > "$SETTINGS" 2>/dev/null || {
     echo "无法写入配置文件 ${SETTINGS}" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
     exit 1
 }
+chmod 600 "$SETTINGS" 2>/dev/null || true
 
 if [ -x "${CMD_DIR}/main" ]; then
     if "${CMD_DIR}/main" status >/dev/null 2>&1; then

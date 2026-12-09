@@ -4,7 +4,7 @@
     "items": [
       {
         "type": "tips",
-        "helpText": "RustDesk Server 会以 IPv4 / IPv6 双栈方式监听 21115-21119 端口。内网使用可留空下方地址；公网使用请填写域名或公网 IP，并记得在路由器 / 防火墙放行对应端口。"
+        "helpText": "RustDesk Server 以 IPv4 / IPv6 双栈监听。默认 ID 端口 21116（附带 TCP 21115、21118 与 UDP 21116），中继端口 21117（附带 TCP 21119）。两个主端口都可以在这里或管理页里修改；修改后记得同步放行防火墙 / 端口映射。"
       },
       {
         "type": "text",
@@ -23,6 +23,46 @@
         "field": "wizard_ipv6_enable",
         "label": "在管理页同时展示 IPv6 接入地址",
         "initValue": "true"
+      },
+      {
+        "type": "text",
+        "field": "wizard_hbbs_port",
+        "label": "ID 服务端口（hbbs，默认 21116）",
+        "initValue": "21116",
+        "rules": [
+          {
+            "pattern": "^[0-9]{0,5}$",
+            "message": "端口只能是数字，范围 3-65533"
+          }
+        ]
+      },
+      {
+        "type": "text",
+        "field": "wizard_hbbr_port",
+        "label": "中继端口（hbbr，默认 21117）",
+        "initValue": "21117",
+        "rules": [
+          {
+            "pattern": "^[0-9]{0,5}$",
+            "message": "端口只能是数字，范围 3-65533"
+          }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "自定义 Key（可选）：可粘贴 32 字节公钥、64 字节私钥，或 rustdesk-utils genkeypair 的完整输出。留空则首次启动时自动生成。建议使用私钥，服务端才能对设备身份签名；只填公钥也能连接，但会失去这层校验。Key 属于敏感信息，请妥善保管。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_key",
+        "label": "自定义服务器 Key（可选，留空自动生成）",
+        "initValue": "",
+        "rules": [
+          {
+            "pattern": "^[A-Za-z0-9+/=:_ -]*$",
+            "message": "只能填写 base64 密钥或 genkeypair 输出"
+          }
+        ]
       }
     ]
   },

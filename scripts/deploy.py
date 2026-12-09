@@ -85,12 +85,14 @@ def main():
     payload = buf.getvalue()
 
     subprocess.run(ssh + [
-        "rm -rf %s; mkdir -p %s && tar xzf - -C %s && cd %s/%s && chmod +x cmd/* && fnpack build"
+        "rm -rf %s; mkdir -p %s && tar xzf - -C %s && cd %s/%s && chmod +x cmd/* && fnpack build --nosign"
         % (REMOTE_DIR, REMOTE_DIR, REMOTE_DIR, REMOTE_DIR, args.arch)
     ], input=payload, check=True)
 
     steps = [
-        "printf 'wizard_public_host=\\nwizard_ipv6_enable=true\\nwizard_relay_host=\\nwizard_always_relay=false\\n' > %s" % ENV_FILE,
+        "printf 'wizard_public_host=\\nwizard_ipv6_enable=true\\nwizard_relay_host=\\n"
+        "wizard_always_relay=false\\nwizard_hbbs_port=21116\\nwizard_hbbr_port=21117\\n"
+        "wizard_key=\\n' > %s" % ENV_FILE,
         "appcenter-cli stop rustdesk-server >/dev/null 2>&1 || true",
         "appcenter-cli uninstall rustdesk-server >/dev/null 2>&1 || true",
         "sleep 1",

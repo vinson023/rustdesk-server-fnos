@@ -7,6 +7,8 @@
 """
 
 import argparse
+import base64
+import binascii
 import json
 import os
 import re
@@ -15,12 +17,15 @@ import socketserver
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
 
 APP_VERSION = "0.0.0"  # 兜底值，运行时以已安装的 manifest 为准
 MAX_LOG_LINES = 500
+DEFAULT_HBBS_PORT = 21116
+DEFAULT_HBBR_PORT = 21117
 
 CFG = {
     "socket": "",
@@ -31,14 +36,6 @@ CFG = {
     "bin_dir": "",
     "cmd_script": "",
 }
-
-PORTS = [
-    ("21115", "TCP", "NAT 类型检测（hbbs 附加端口）"),
-    ("21116", "TCP+UDP", "ID 注册 / 心跳 / UDP 打洞（hbbs 主端口）"),
-    ("21117", "TCP", "中继（hbbr 主端口）"),
-    ("21118", "TCP", "hbbs WebSocket"),
-    ("21119", "TCP", "hbbr WebSocket"),
-]
 
 
 # ---------------------------------------------------------------- 工具函数
@@ -74,6 +71,96 @@ def etc_dir():
 
 def settings_path():
     return os.path.join(CFG["etc_dir"], "settings.env")
+
+
+def valid_port(value, default):
+    """hbbs 要求端口 >=3；额外监听端口为 port+2，因此上限留到 65533。"""
+    try:
+        n = int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
+    return n if 3 <= n <= 65533 else default
+
+
+def port_settings(cfg):
+    return (valid_port(cfg.get("HBBS_PORT"), DEFAULT_HBBS_PORT),
+            valid_port(cfg.get("HBBR_PORT"), DEFAULT_HBBR_PORT))
+
+
+def port_list(cfg):
+    hbbs, hbbr = port_settings(cfg)
+    return [
+        {"port": hbbs - 1, "proto": "TCP", "desc": "NAT 类型检测（hbbs PORT-1）"},
+        {"port": hbbs, "proto": "TCP+UDP", "desc": "ID 注册 / 心跳 / UDP 打洞（hbbs 主端口）"},
+        {"port": hbbr, "proto": "TCP", "desc": "中继（hbbr 主端口）"},
+        {"port": hbbs + 2, "proto": "TCP", "desc": "hbbs WebSocket（PORT+2）"},
+        {"port": hbbr + 2, "proto": "TCP", "desc": "hbbr WebSocket（PORT+2）"},
+    ]
+
+
+def parse_key(raw):
+    """解析用户填写的 Key。
+
+    接受三种写法：
+      1. 单独一个公钥（base64，解码后 32 字节）；
+      2. 单独一个私钥（base64，解码后 64 字节，sodiumoxide 布局为 seed+public）；
+      3. rustdesk-utils genkeypair 的两行输出（Public Key / Secret Key）。
+
+    返回 (要传给 -k 的值, 对外公钥, 类型, 错误)。优先使用私钥，
+    这样 hbbs 才能对 peer 身份做签名。
+    """
+    text = (raw or "").strip()
+    if not text:
+        return "", "", "auto", ""
+
+    pub, secret = "", ""
+    for line in text.splitlines():
+        low = line.strip().lower()
+        if low.startswith("public key:"):
+            pub = line.split(":", 1)[1].strip()
+        elif low.startswith("secret key:") or low.startswith("private key:"):
+            secret = line.split(":", 1)[1].strip()
+    if not pub and not secret and "\n" not in text:
+        single = text
+        try:
+            decoded = base64.b64decode(single, validate=True)
+        except (binascii.Error, ValueError):
+            return "", "", "", "Key 必须是 base64 字符串，或 genkeypair 的输出"
+        if len(decoded) == 64:
+            secret = single
+        elif len(decoded) == 32:
+            pub = single
+        else:
+            return "", "", "", "Key 解码后应为 32 字节（公钥）或 64 字节（私钥）"
+
+    def decode(value, label):
+        try:
+            data = base64.b64decode(value, validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("%s 不是合法的 base64" % label)
+        return data
+
+    derived = ""
+    if secret:
+        try:
+            raw_secret = decode(secret, "私钥")
+        except ValueError as exc:
+            return "", "", "", str(exc)
+        if len(raw_secret) != 64:
+            return "", "", "", "私钥解码后必须是 64 字节"
+        derived = base64.b64encode(raw_secret[32:]).decode("ascii")
+    if pub:
+        try:
+            raw_pub = decode(pub, "公钥")
+        except ValueError as exc:
+            return "", "", "", str(exc)
+        if len(raw_pub) != 32:
+            return "", "", "", "公钥解码后必须是 32 字节"
+        if derived and derived != pub:
+            return "", "", "", "公钥与私钥不匹配"
+    if secret:
+        return secret, derived, "secret", ""
+    return pub, pub, "public", ""
 
 
 def read_text(path, limit=0):
@@ -149,7 +236,10 @@ def binary_version(tool):
 
 
 def read_settings():
-    cfg = {"PUBLIC_HOST": "", "RELAY_HOST": "", "ALWAYS_RELAY": "false", "IPV6_ENABLE": "true"}
+    cfg = {
+        "PUBLIC_HOST": "", "RELAY_HOST": "", "ALWAYS_RELAY": "false", "IPV6_ENABLE": "true",
+        "SERVER_KEY": "", "HBBS_PORT": "", "HBBR_PORT": "",
+    }
     for line in read_text(settings_path()).splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -170,6 +260,9 @@ def write_settings(cfg):
         "RELAY_HOST=%s" % cfg.get("RELAY_HOST", ""),
         "ALWAYS_RELAY=%s" % ("true" if str(cfg.get("ALWAYS_RELAY")) == "true" else "false"),
         "IPV6_ENABLE=%s" % ("true" if str(cfg.get("IPV6_ENABLE", "true")) == "true" else "false"),
+        "SERVER_KEY=%s" % cfg.get("SERVER_KEY", ""),
+        "HBBS_PORT=%s" % cfg.get("HBBS_PORT", ""),
+        "HBBR_PORT=%s" % cfg.get("HBBR_PORT", ""),
     ]
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -203,12 +296,14 @@ def list_addresses(include_ipv6=True):
     return v4, v6
 
 
-def public_key():
-    for name in ("id_ed25519.pub",):
-        txt = read_text(os.path.join(data_dir(), name)).strip()
-        if txt:
-            return txt
-    return ""
+def public_key(cfg=None):
+    cfg = cfg if cfg is not None else read_settings()
+    custom = (cfg.get("SERVER_KEY") or "").strip()
+    if custom:
+        _key, pk, _kind, _err = parse_key(custom)
+        if pk:
+            return pk
+    return read_text(os.path.join(data_dir(), "id_ed25519.pub")).strip()
 
 
 def peer_count():
@@ -289,9 +384,9 @@ def status_payload():
                      "started_at": started_at("hbbr"), "version": binary_version("hbbr")},
             "ui": {"running": proc_alive(ui_pid), "pid": ui_pid or 0},
         },
-        "key": public_key(),
+        "key": public_key(cfg),
         "hosts": hosts,
-        "ports": [{"port": p, "proto": pr, "desc": d} for p, pr, d in PORTS],
+        "ports": port_list(cfg),
         "peers": peer_count(),
         "arch": os.uname().machine if hasattr(os, "uname") else "",
         "settings": {
@@ -299,6 +394,10 @@ def status_payload():
             "RELAY_HOST": cfg.get("RELAY_HOST", ""),
             "ALWAYS_RELAY": cfg.get("ALWAYS_RELAY", "false") == "true",
             "IPV6_ENABLE": cfg.get("IPV6_ENABLE", "true") == "true",
+            "SERVER_KEY_SET": bool((cfg.get("SERVER_KEY") or "").strip()),
+            "SERVER_KEY_KIND": parse_key(cfg.get("SERVER_KEY"))[2] or "auto",
+            "HBBS_PORT": port_settings(cfg)[0],
+            "HBBR_PORT": port_settings(cfg)[1],
         },
         "paths": {"data": data_dir(), "logs": log_dir()},
     }
@@ -322,6 +421,12 @@ def tail_log(name, lines):
         return ""
 
 
+def delayed_action(action):
+    """等 HTTP 响应发出后再停服/重启，避免管理页把自己杀掉导致前端误判失败。"""
+    time.sleep(0.6)
+    cmd_main(action)
+
+
 def cmd_main(action):
     path = CFG.get("cmd_script") or os.path.join(
         "/var/apps", os.environ.get("TRIM_APPNAME", "rustdesk-server"), "cmd", "main")
@@ -338,34 +443,84 @@ def cmd_main(action):
         return False, str(exc)
 
 
-def run_doctor(host):
-    path = bin_path("rustdesk-utils")
-    if not os.access(path, os.X_OK):
-        return {"ok": False, "message": "找不到 rustdesk-utils", "lines": []}
-    target = (host or "").strip()
+def tcp_probe(host, port, timeout=2.0):
+    """逐个地址族探测 TCP 端口，IPv4/IPv6 任一可达即视为通过。"""
+    started = time.time()
+    try:
+        infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        return False, "DNS 解析失败：%s" % exc
+    last = ""
+    for family, socktype, proto, _canon, addr in infos:
+        s = None
+        try:
+            s = socket.socket(family, socktype, proto)
+            s.settimeout(timeout)
+            s.connect(addr)
+            return True, int((time.time() - started) * 1000)
+        except OSError as exc:
+            last = str(exc)
+        finally:
+            if s is not None:
+                s.close()
+    return False, last
+
+
+def run_doctor(host, cfg=None):
+    cfg = cfg if cfg is not None else read_settings()
+    target = (host or "").strip().strip("[]")
     if not target:
         return {"ok": False, "message": "请填写要检测的地址", "lines": []}
     if not re.match(r"^[A-Za-z0-9.:\[\]_-]+$", target):
         return {"ok": False, "message": "地址格式不合法", "lines": []}
-    target = target.strip("[]")
-    try:
-        out = subprocess.run([path, "doctor", target], capture_output=True, text=True, timeout=45)
-        raw = (out.stdout or "") + (out.stderr or "")
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "message": "检测超时（45 秒）", "lines": []}
-    except Exception as exc:
-        return {"ok": False, "message": str(exc), "lines": []}
-    lines = [ln.rstrip() for ln in raw.splitlines() if ln.strip()]
-    # 21114 是 RustDesk Server Pro 的控制台端口，OSS 版不监听，不计入判定
-    relevant = [ln for ln in lines if "21114" not in ln]
-    ok_count = len([ln for ln in relevant if "OK in" in ln])
-    fail_count = len([ln for ln in relevant if ": ERROR" in ln])
-    if any("21114" in ln and "ERROR" in ln for ln in lines):
+
+    hbbs, hbbr = port_settings(cfg)
+    checks = [(hbbs - 1, "hbbs extra port for nat test"),
+              (hbbs, "hbbs"),
+              (hbbr, "hbbr tcp"),
+              (hbbs + 2, "hbbs websocket"),
+              (hbbr + 2, "hbbr websocket")]
+    lines = ["Checking server: %s" % target, ""]
+    ok_count = 0
+    fail_count = 0
+    for port, desc in checks:
+        ok, detail = tcp_probe(target, port)
+        if ok:
+            ok_count += 1
+            lines.append("TCP Port %s (%s): OK in %s ms" % (port, desc, detail))
+        else:
+            fail_count += 1
+            lines.append("TCP Port %s (%s): ERROR%s" % (port, desc, (" - " + detail) if detail else ""))
+    lines.append("")
+    lines.append("提示：UDP %s 用于打洞，TCP 探测无法验证，请确认防火墙已放行。" % hbbs)
+    if hbbs == DEFAULT_HBBS_PORT:
         lines.append("提示：21114 是 Pro 版控制台端口，开源版不需要，可忽略。")
     return {"ok": fail_count == 0 and ok_count > 0, "lines": lines,
             "ok_count": ok_count, "fail_count": fail_count,
             "message": "全部端口可达" if fail_count == 0 and ok_count else
                        ("%d 项可达，%d 项不可达" % (ok_count, fail_count))}
+
+
+def generate_keypair():
+    path = bin_path("rustdesk-utils")
+    if not os.access(path, os.X_OK):
+        return {"ok": False, "message": "找不到 rustdesk-utils，无法生成密钥对"}
+    try:
+        out = subprocess.run([path, "genkeypair"], capture_output=True, text=True, timeout=10)
+        raw = (out.stdout or "") + (out.stderr or "")
+    except Exception as exc:
+        return {"ok": False, "message": str(exc)}
+    pub, secret = "", ""
+    for line in raw.splitlines():
+        low = line.strip().lower()
+        if low.startswith("public key:"):
+            pub = line.split(":", 1)[1].strip()
+        elif low.startswith("secret key:"):
+            secret = line.split(":", 1)[1].strip()
+    if not pub or not secret:
+        return {"ok": False, "message": "解析密钥对失败：%s" % raw.strip()[:200]}
+    return {"ok": True, "public_key": pub, "secret_key": secret,
+            "message": "已生成新密钥对，请保存并重启后生效"}
 
 
 # ---------------------------------------------------------------- HTTP 层
@@ -472,6 +627,9 @@ class Handler(BaseHTTPRequestHandler):
             body = read_json_body(self)
             return self.send_json(run_doctor(body.get("host")))
 
+        if path == "/api/keygen":
+            return self.send_json(generate_keypair())
+
         if path == "/api/config":
             body = read_json_body(self)
             cfg = read_settings()
@@ -484,6 +642,24 @@ class Handler(BaseHTTPRequestHandler):
             for key in ("ALWAYS_RELAY", "IPV6_ENABLE"):
                 if key in body:
                     cfg[key] = "true" if body.get(key) is True else "false"
+            if "SERVER_KEY" in body:
+                raw_key = str(body.get("SERVER_KEY") or "").strip()
+                key, _pk, _kind, err = parse_key(raw_key)
+                if err:
+                    return self.send_json({"ok": False, "message": "Key 不合法：%s" % err}, 400)
+                cfg["SERVER_KEY"] = key
+            for key, default in (("HBBS_PORT", DEFAULT_HBBS_PORT), ("HBBR_PORT", DEFAULT_HBBR_PORT)):
+                if key in body:
+                    val = str(body.get(key) or "").strip()
+                    if not val:
+                        cfg[key] = ""
+                        continue
+                    if not val.isdigit():
+                        return self.send_json({"ok": False, "message": "%s 必须是数字" % key}, 400)
+                    n = int(val)
+                    if not (3 <= n <= 65533):
+                        return self.send_json({"ok": False, "message": "%s 需在 3-65533 之间" % key}, 400)
+                    cfg[key] = str(n)
             try:
                 write_settings(cfg)
             except Exception as exc:
@@ -491,14 +667,17 @@ class Handler(BaseHTTPRequestHandler):
             restart = body.get("restart") is True
             msg = "配置已保存"
             if restart:
-                ok, out = cmd_main("restart")
-                msg = "配置已保存并重启服务" if ok else "配置已保存，但重启失败：%s" % out
+                threading.Thread(target=delayed_action, args=("restart",), daemon=True).start()
+                msg = "配置已保存，服务正在重启"
             return self.send_json({"ok": True, "message": msg})
 
         if path == "/api/action":
             body = read_json_body(self)
             action = str(body.get("action") or "")
             if action in ("start", "stop", "restart"):
+                if action in ("stop", "restart"):
+                    threading.Thread(target=delayed_action, args=(action,), daemon=True).start()
+                    return self.send_json({"ok": True, "message": "服务正在%s" % ("停止" if action == "stop" else "重启")})
                 ok, out = cmd_main(action)
                 return self.send_json({"ok": ok, "message": out or ("已执行 %s" % action)})
             return self.send_json({"ok": False, "message": "不支持的操作"}, 400)

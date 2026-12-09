@@ -17,17 +17,55 @@ SETTINGS="${ETC_DIR}/settings.env"
 SOCKET="${APP_DIR}/app.sock"
 UI_PREFIX="/app/rustdesk-server"
 
-HBBS_PORT=21116
-HBBR_PORT=21117
-PORT_LIST_TCP="21115 21116 21117 21118 21119"
+HBBS_PORT_DEFAULT=21116
+HBBR_PORT_DEFAULT=21117
 
 # ---------- defaults ----------
 PUBLIC_HOST=""
 IPV6_ENABLE="true"
 RELAY_HOST=""
 ALWAYS_RELAY="false"
+SERVER_KEY=""
+HBBS_PORT="$HBBS_PORT_DEFAULT"
+HBBR_PORT="$HBBR_PORT_DEFAULT"
 
 [ -f "$SETTINGS" ] && . "$SETTINGS" 2>/dev/null || true
+
+# 端口范围：hbbs 要求 >=3，且还需要监听 port+2（WebSocket）
+valid_port() {
+    case "${1:-}" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$1" -ge 3 ] && [ "$1" -le 65533 ]
+}
+valid_port "$HBBS_PORT" || HBBS_PORT="$HBBS_PORT_DEFAULT"
+valid_port "$HBBR_PORT" || HBBR_PORT="$HBBR_PORT_DEFAULT"
+
+# hbbs: PORT-1(NAT)、PORT、PORT+2(WS)；hbbr: PORT、PORT+2(WS)
+HBBS_NAT_PORT=$((HBBS_PORT - 1))
+HBBS_WS_PORT=$((HBBS_PORT + 2))
+HBBR_WS_PORT=$((HBBR_PORT + 2))
+PORT_LIST_TCP="$HBBS_NAT_PORT $HBBS_PORT $HBBR_PORT $HBBS_WS_PORT $HBBR_WS_PORT"
+PORT_HINT="TCP ${HBBS_NAT_PORT}/${HBBS_PORT}/${HBBS_WS_PORT}（ID）、${HBBR_PORT}/${HBBR_WS_PORT}（中继）与 UDP ${HBBS_PORT}"
+
+# 中继地址：向导/管理页里只填域名或 IP，不含端口；这里统一补上自定义中继端口。
+relay_target() {
+    local h="${RELAY_HOST//[[:space:]]/}" suffix
+    [ -n "$h" ] || return 1
+    case "$h" in
+        \[*\]:*) h="${h%%]:*}]" ;;            # [IPv6]:旧端口 -> [IPv6]
+        \[*\])   : ;;                          # [IPv6]
+        *:*:*)   h="[${h}]" ;;                 # 裸 IPv6
+        *:*)
+            suffix="${h##*:}"
+            case "$suffix" in
+                ''|*[!0-9]*) : ;;
+                *) h="${h%:*}" ;;              # host:旧端口 -> host
+            esac
+            ;;
+    esac
+    printf '%s:%s' "$h" "$HBBR_PORT"
+}
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $*" >> "${LOG_DIR}/lifecycle.log" 2>/dev/null; }
 
@@ -107,7 +145,7 @@ preflight_ports() {
     fi
     [ -z "$busy" ] && return 0
     fail "端口被占用，RustDesk Server 无法启动：${busy}
-请在「系统设置 - 网络」或占用该端口的应用中释放 21115-21119（TCP）与 21116（UDP）后重试。"
+请在「系统设置 - 网络」或占用该端口的应用中释放 ${PORT_HINT} 后重试。"
 }
 
 # ---------- 进程状态 ----------
@@ -194,20 +232,25 @@ start_app() {
     rotate_log "${LOG_DIR}/hbbr.log"
     rotate_log "${LOG_DIR}/ui.log"
 
-    local relay_args=""
-    [ -n "$RELAY_HOST" ] && relay_args="-r ${RELAY_HOST}:${HBBR_PORT}"
+    local relay_args=() key_args=() target
+    if [ -n "$RELAY_HOST" ]; then
+        target="$(relay_target)" || fail "中继地址 ${RELAY_HOST} 格式不合法"
+        relay_args=(-r "$target")
+        log "中继地址: ${target}"
+    fi
+    if [ -n "$SERVER_KEY" ]; then
+        key_args=(-k "$SERVER_KEY")
+        log "使用自定义服务器 Key"
+    fi
 
     log "启动 hbbr (${BIN_DIR}/hbbr, 端口 ${HBBR_PORT})"
     cd "$DATA_DIR" || fail "无法进入数据目录 ${DATA_DIR}"
-    nohup "${BIN_DIR}/hbbr" -p "$HBBR_PORT" >> "${LOG_DIR}/hbbr.log" 2>&1 &
+    nohup "${BIN_DIR}/hbbr" -p "$HBBR_PORT" "${key_args[@]}" >> "${LOG_DIR}/hbbr.log" 2>&1 &
     echo $! > "${RUN_DIR}/hbbr.pid"
 
     log "启动 hbbs (${BIN_DIR}/hbbs, 端口 ${HBBS_PORT})"
-    if [ -n "$relay_args" ]; then
-        ALWAYS_USE_RELAY="$ALWAYS_RELAY" nohup "${BIN_DIR}/hbbs" -p "$HBBS_PORT" $relay_args >> "${LOG_DIR}/hbbs.log" 2>&1 &
-    else
-        ALWAYS_USE_RELAY="$ALWAYS_RELAY" nohup "${BIN_DIR}/hbbs" -p "$HBBS_PORT" >> "${LOG_DIR}/hbbs.log" 2>&1 &
-    fi
+    ALWAYS_USE_RELAY="$ALWAYS_RELAY" nohup "${BIN_DIR}/hbbs" -p "$HBBS_PORT" \
+        "${relay_args[@]}" "${key_args[@]}" >> "${LOG_DIR}/hbbs.log" 2>&1 &
     echo $! > "${RUN_DIR}/hbbs.pid"
 
     # 给进程 2 秒完成 socket 绑定

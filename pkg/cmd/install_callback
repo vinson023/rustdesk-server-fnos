@@ -12,6 +12,20 @@ SETTINGS="${ETC_DIR}/settings.env"
 OWNER="${TRIM_USERNAME:-rustdesk}:${TRIM_GROUPNAME:-rustdesk}"
 
 sanitize() { printf '%s' "${1:-}" | tr -d '\r\n' | tr -cd 'A-Za-z0-9.:_/ []-' | tr -d ' '; }
+sanitize_key() {
+    local v
+    v="$(printf '%s' "${1:-}" | tr -d '\r' | grep -m1 . 2>/dev/null || true)"
+    printf '%s' "$v" | tr -cd 'A-Za-z0-9+/=:_-'
+}
+valid_port() {
+    case "${1:-}" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "$1" -ge 3 ] && [ "$1" -le 65533 ]
+}
+normalize_port() {
+    if valid_port "$1"; then printf '%s' "$1"; else printf '%s' "$2"; fi
+}
 as_bool() {
     case "$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')" in
         true|1|yes|y|on) printf 'true' ;;
@@ -30,6 +44,9 @@ mkdir -p "${VAR_DIR}/data" "${VAR_DIR}/run" "${VAR_DIR}/logs" "${TMP_DIR}" "${HO
     echo "RELAY_HOST=$(sanitize "${wizard_relay_host:-}")"
     echo "ALWAYS_RELAY=$(as_bool "${wizard_always_relay:-false}")"
     echo "IPV6_ENABLE=$(as_bool "${wizard_ipv6_enable:-true}")"
+    echo "SERVER_KEY=$(sanitize_key "${wizard_key:-}")"
+    echo "HBBS_PORT=$(normalize_port "${wizard_hbbs_port:-}" 21116)"
+    echo "HBBR_PORT=$(normalize_port "${wizard_hbbr_port:-}" 21117)"
 } > "$SETTINGS" || { echo "无法写入配置文件 ${SETTINGS}" > "$FAILMSG"; exit 1; }
 
 chown -R "$OWNER" "$VAR_DIR" "$ETC_DIR" "$TMP_DIR" "$HOME_DIR" 2>/dev/null || true
