@@ -454,7 +454,7 @@ async function saveConfig(restart){
     const r = await api('/api/config', {method:'POST', body: JSON.stringify(body)});
     toast(r.message || (r.ok ? '已保存' : '保存失败'));
     if (r.ok) { KEY_PENDING = false; el('set-key').value = ''; el('key-preview').textContent = ''; }
-    setTimeout(loadStatus, restart ? 1200 : 300);
+    setTimeout(loadStatus, restart ? 3500 : 300);
   } catch (e) { toast('保存失败'); }
 }
 
@@ -475,7 +475,7 @@ async function clearKey(){
     const r = await api('/api/config', {method:'POST', body: JSON.stringify({SERVER_KEY:'', restart:true})});
     toast(r.message || (r.ok ? '已恢复自动生成并重启' : '操作失败'));
     if (r.ok) { KEY_PENDING = false; el('set-key').value = ''; el('key-preview').textContent = ''; }
-    setTimeout(loadStatus, 1200);
+    setTimeout(loadStatus, 3500);
   } catch (e) { toast('操作失败'); }
 }
 

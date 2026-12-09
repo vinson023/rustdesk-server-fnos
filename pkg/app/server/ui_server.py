@@ -17,6 +17,7 @@ import socketserver
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
@@ -435,6 +436,12 @@ def tail_log(name, lines):
         return ""
 
 
+def deferred_core_action(action):
+    """异步执行核心服务操作；管理页进程不受影响，响应可以立即返回。"""
+    time.sleep(0.3)
+    cmd_main(action + "-core")
+
+
 def cmd_main(action):
     path = CFG.get("cmd_script") or os.path.join(
         "/var/apps", os.environ.get("TRIM_APPNAME", "rustdesk-server"), "cmd", "main")
@@ -675,18 +682,19 @@ class Handler(BaseHTTPRequestHandler):
             restart = body.get("restart") is True
             msg = "配置已保存"
             if restart:
-                # 只重启 hbbs/hbbr，管理页进程保持不动，避免响应被自己的重启打断
-                ok, out = cmd_main("restart-core")
-                msg = "配置已保存，服务已重启" if ok else "配置已保存，但服务重启失败：%s" % out
+                # 异步只重启 hbbs/hbbr：管理页进程不受影响，响应也能立即返回，
+                # 不会因网关超时或自我重启让前端误判「保存失败」。
+                threading.Thread(target=deferred_core_action, args=("restart",), daemon=True).start()
+                msg = "配置已保存，服务正在重启"
             return self.send_json({"ok": True, "message": msg})
 
         if path == "/api/action":
             body = read_json_body(self)
             action = str(body.get("action") or "")
             if action in ("start", "stop", "restart"):
-                ok, out = cmd_main(action + "-core")
+                threading.Thread(target=deferred_core_action, args=(action,), daemon=True).start()
                 label = {"start": "启动", "stop": "停止", "restart": "重启"}[action]
-                return self.send_json({"ok": ok, "message": out or ("已%s服务" % label)})
+                return self.send_json({"ok": True, "message": "服务正在%s" % label})
             return self.send_json({"ok": False, "message": "不支持的操作"}, 400)
 
         return self.send_json({"error": "not found"}, 404)
