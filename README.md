@@ -11,7 +11,7 @@
 - 运行时依赖：**无**。hbbs/hbbr 是静态二进制；管理页只用 fnOS 自带的 `python3`，无需安装任何额外应用
 - 入口：统一网关 `/app/rustdesk-server`（复用 NAS 域名 + 登录态）
 
-![管理页](docs/images/ui-1.1.16-15.png)
+![管理页](docs/images/ui-1.1.16-16.png)
 
 <sub>管理页：服务状态、公钥、客户端配置、端口自检、设备列表与日志（截图中的地址与公钥均为占位值）</sub>
 
@@ -162,9 +162,11 @@ appcenter-cli list | grep rustdesk
   用 IP 访问时会给出橙色提示，提醒 IP 会变、建议换固定域名。
 - 客户端配置三件套：ID 服务器 / 中继服务器 / Key，随上面的地址实时联动，可逐个复制
 - 端口连通自检（`rustdesk-utils doctor`，21114 自动忽略）
-- 已注册设备列表（读 `db_v2.sqlite3` 的 `peer` 表）
+- 已注册设备列表：读 `db_v2.sqlite3` 的 `peer` 表，显示设备 ID、最近 IP、首次注册时间；
+  备注可直接在表格里编辑（回车或失焦保存，Esc 取消），存在 `etc/peer-notes.json`，
+  不写 hbbs 的数据库，升级 / 重装都不丢
 - 日志查看（hbbs / hbbr / 管理页 / 生命周期）
-- 设置：中继地址、ID/中继端口、服务器 Key（生成 / 恢复自动）、强制中继、是否展示 IPv6
+- 设置：中继地址、ID/中继端口、服务器 Key（一键生成新密钥对）、强制中继、是否展示 IPv6
 - 启动 / 停止 / 重启（写操作需网关注入的 `X-Trim-Isadmin: true`）
 
 后端只依赖 Python 标准库，通过 Unix Socket 提供服务，

@@ -56,11 +56,17 @@ label.field span{display:block;font-size:12px;color:var(--muted);margin-bottom:4
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .keyline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
   margin-top:14px;padding-top:12px;border-top:1px dashed var(--line)}
-.keyline .hint{margin:0}
+.keyline .hint{margin:0;flex:1 1 100%}
 .keyline button{padding:3px 9px;font-size:12px}
 .keyline .sp{flex:1 1 auto}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+td input.note-inp{width:100%;font:inherit;font-size:12.5px;padding:4px 7px;border:1px solid transparent;
+  border-radius:6px;background:transparent;color:var(--fg)}
+td input.note-inp:hover{border-color:var(--line)}
+td input.note-inp:focus{outline:none;border-color:var(--accent)}
+td input.note-inp::placeholder{color:var(--muted)}
+td input.note-inp.bad{border-color:var(--warn)}
 th{color:var(--muted);font-weight:500;font-size:12px}
 tr:last-child td{border-bottom:none}
 .tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
@@ -120,7 +126,6 @@ tr:last-child td{border-bottom:none}
       <label class="switch"><input type="checkbox" id="set-ipv6" />展示 IPv6 接入地址</label>
       <div class="keyline">
         <span class="hint" id="key-source"></span>
-        <span class="sp"></span>
         <button id="key-cancel" style="display:none" onclick="cancelPendingKey()">放弃</button>
         <button onclick="generateKey()">生成新密钥对</button>
       </div>
@@ -170,8 +175,8 @@ tr:last-child td{border-bottom:none}
 
     <section class="card" style="grid-column:1/-1">
       <h2>已注册设备 <small id="peer-hint"></small></h2>
-      <table><thead><tr><th style="width:180px">ID</th><th>备注</th><th style="width:170px">首次注册</th></tr></thead>
-        <tbody id="peer-tbody"><tr><td colspan="3" class="hint">加载中…</td></tr></tbody></table>
+      <table><thead><tr><th style="width:180px">ID</th><th>备注</th><th style="width:150px">最近 IP</th><th style="width:170px">首次注册</th></tr></thead>
+        <tbody id="peer-tbody"><tr><td colspan="4" class="hint">加载中…</td></tr></tbody></table>
     </section>
 
     <section class="card" style="grid-column:1/-1">
@@ -530,14 +535,46 @@ async function loadPeers(){
   try {
     const r = await api('/api/peers');
     const rows = r.peers || [];
-    el('peer-hint').textContent = rows.length ? ('共 ' + rows.length + ' 台') : '';
+    el('peer-hint').textContent = rows.length ? ('共 ' + rows.length + ' 台，备注点一下即可改') : '';
     el('peer-tbody').innerHTML = rows.length
-      ? rows.map(p => '<tr><td class="mono">' + esc(p.id) + '</td><td>' + esc(p.note || '') +
-          '</td><td>' + esc(p.created_at_text || '') + '</td></tr>').join('')
-      : '<tr><td colspan="3" class="hint">还没有设备注册。用客户端连接一次后这里会显示。</td></tr>';
+      ? rows.map(p => '<tr><td class="mono">' + esc(p.id) + '</td>' +
+          '<td><input class="note-inp" data-id="' + esc(p.id) + '" data-orig="' + esc(p.note || '') +
+            '" value="' + esc(p.note || '') + '" maxlength="60" placeholder="点击添加备注" /></td>' +
+          '<td class="mono">' + esc(p.ip || '—') + '</td>' +
+          '<td>' + esc(p.created_at_text || '') + '</td></tr>').join('')
+      : '<tr><td colspan="4" class="hint">还没有设备注册。用客户端连接一次后这里会显示。</td></tr>';
+    bindNoteInputs();
   } catch (e) {
-    el('peer-tbody').innerHTML = '<tr><td colspan="3" class="hint">读取失败</td></tr>';
+    el('peer-tbody').innerHTML = '<tr><td colspan="4" class="hint">读取失败</td></tr>';
   }
+}
+
+function bindNoteInputs(){
+  document.querySelectorAll('#peer-tbody .note-inp').forEach(function (inp) {
+    const save = async function () {
+      const note = inp.value.trim();
+      if (note === (inp.dataset.orig || '')) return;
+      inp.disabled = true;
+      try {
+        const r = await api('/api/peer_note', {method:'POST',
+          body: JSON.stringify({id: inp.dataset.id, note: note})});
+        if (r && r.ok === false) throw new Error(r.message || '保存失败');
+        inp.dataset.orig = note;
+        inp.classList.remove('bad');
+        toast((r && r.message) || '备注已保存');
+      } catch (e) {
+        inp.classList.add('bad');
+        toast('备注保存失败：' + ((e && e.message) || e));
+      } finally {
+        inp.disabled = false;
+      }
+    };
+    inp.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); inp.blur(); }
+      if (ev.key === 'Escape') { inp.value = inp.dataset.orig || ''; inp.blur(); }
+    });
+    inp.addEventListener('blur', save);
+  });
 }
 
 function defaultDoctorHost(){

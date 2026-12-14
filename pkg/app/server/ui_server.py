@@ -83,6 +83,35 @@ def settings_path():
     return os.path.join(CFG["etc_dir"], "settings.env")
 
 
+def peer_notes_path():
+    """设备备注单独存放，不写 hbbs 的 db_v2.sqlite3，避免抢锁或被升级覆盖。"""
+    return os.path.join(etc_dir(), "peer-notes.json")
+
+
+def read_peer_notes():
+    try:
+        raw = read_text(peer_notes_path())
+        data = json.loads(raw) if raw.strip() else {}
+        if not isinstance(data, dict):
+            return {}
+        return {str(k): str(v).strip() for k, v in data.items() if str(v).strip()}
+    except Exception:
+        return {}
+
+
+def write_peer_notes(notes):
+    path = peer_notes_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(notes, f, ensure_ascii=False, indent=2, sort_keys=True)
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def valid_port(value, default):
     """hbbs 要求端口 >=3；额外监听端口为 port+2，因此上限留到 65533。"""
     try:
@@ -379,10 +408,23 @@ def peer_count():
         return 0
 
 
+def peer_ip(info):
+    """hbbs 在 info 里记录客户端来源地址，形如 {"ip":"::ffff:192.168.5.5"}。"""
+    try:
+        data = json.loads(info) if isinstance(info, str) else (info or {})
+        ip = str((data or {}).get("ip") or "").strip()
+    except Exception:
+        return ""
+    if ip.startswith("::ffff:"):
+        ip = ip[7:]
+    return ip
+
+
 def list_peers(limit=300):
     path = os.path.join(data_dir(), "db_v2.sqlite3")
     if not os.path.exists(path):
         return []
+    notes = read_peer_notes()
     rows = []
     try:
         con = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=2)
@@ -396,8 +438,14 @@ def list_peers(limit=300):
                 item = {k: r[k] for k in r.keys()}
                 ts = item.get("created_at")
                 item["created_at_text"] = fmt_ts(ts)
-                if isinstance(item.get("info"), (bytes, bytearray)):
-                    item["info"] = item["info"].decode("utf-8", "replace")
+                raw_info = item.get("info")
+                if isinstance(raw_info, (bytes, bytearray)):
+                    raw_info = raw_info.decode("utf-8", "replace")
+                    item["info"] = raw_info
+                pid = str(item.get("id") or "")
+                item["ip"] = peer_ip(raw_info)
+                # 备注以管理页保存的为准，hbbs 的 note 字段一般不写
+                item["note"] = notes.get(pid) or (item.get("note") or "")
                 rows.append(item)
         finally:
             con.close()
@@ -705,6 +753,28 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/keygen":
             return self.send_json(generate_keypair())
+
+        if path == "/api/peer_note":
+            body = read_json_body(self)
+            pid = str(body.get("id") or "").strip()
+            note = str(body.get("note") or "").strip()
+            if not re.match(r"^[A-Za-z0-9_-]{1,64}$", pid):
+                return self.send_json({"ok": False, "message": "设备 ID 不合法"}, 400)
+            if len(note) > 60:
+                return self.send_json({"ok": False, "message": "备注最长 60 个字符"}, 400)
+            notes = read_peer_notes()
+            if note:
+                notes[pid] = note
+            else:
+                notes.pop(pid, None)
+            try:
+                write_peer_notes(notes)
+            except Exception as exc:
+                log_ui("备注写入失败: %r" % exc)
+                return self.send_json({"ok": False, "message": "写入失败：%s" % exc}, 500)
+            log_ui("设备备注已更新: id=%s note=%s" % (pid, note or "(清空)"))
+            return self.send_json({"ok": True, "id": pid, "note": note,
+                                   "message": "备注已保存" if note else "备注已清空"})
 
         if path == "/api/config":
             body = read_json_body(self)
