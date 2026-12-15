@@ -29,7 +29,7 @@ TARGETS = {
 
 EXEC_FILES = ("cmd/main", "cmd/install_init", "cmd/install_callback", "cmd/upgrade_init",
               "cmd/upgrade_callback", "cmd/uninstall_init", "cmd/uninstall_callback",
-              "cmd/config_init", "cmd/config_callback", "app/ui/index.cgi")
+              "cmd/config_init", "cmd/config_callback")
 
 
 def ensure_exec(root):

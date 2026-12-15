@@ -126,7 +126,7 @@ Docker 镜像 `rustdesk/rustdesk-server` 与 `rustdesk-server-s6` 均为多架�
 ### 3.5 权限与资源
 
 - `config/privilege`：`run-as=package`（专用用户）即可满足需求。RustDesk **不需要**访问用户文件、GPU、设备节点，**无需 root**，比常见的 `run-as=root` 下载器类应用更安全。
-- `config/resource`：可选的 `data-share`（如 `rustdesk/backup` 用于放置密钥备份），`usr-local-linker` 可暴露 `rustdesk-utils`（一般不需要）。
+- `config/resource`：本项目**不声明任何资源**（保持 `{}`）。`data-share` 曾计划用于密钥备份，后确认无代码使用而移除——应用不提供用户可见共享目录，`usr-local-linker` 也不需要。
 - 环境变量：必须使用 `TRIM_APPDEST` / `TRIM_PKGVAR` / `TRIM_PKGETC` / `TRIM_TEMP_LOGFILE` / `TRIM_SERVICE_PORT` 等，禁止硬编码路径。
 
 ### 3.6 已有可参考实例（同一台设备，作者 your-github-name）
@@ -184,7 +184,7 @@ rustdesk-server/                  # 源码工程（本地，D:\RustDeskServer\sr
 ├── LICENSE                       # AGPL-3.0 全文
 ├── config/
 │   ├── privilege                 # run-as=package
-│   └── resource                  # data-share: rustdesk/backup（可选）
+│   └── resource                  # 空对象，不声明共享目录 / 系统链接
 ├── cmd/
 │   ├── main                      # start/stop/status（核心）
 │   ├── install_init / install_callback

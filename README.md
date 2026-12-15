@@ -53,6 +53,11 @@
 到 [Releases](../../releases) 下载与设备架构匹配的安装包：
 **x86 设备** → `rustdesk-server-x86.fpk`；**ARM 设备** → `rustdesk-server-arm.fpk`（内含 arm64 与 armv7，运行时自动选择）。
 
+> 说明：Releases 里的包是用 `fnpack build --nosign` 构建的**未签名包**，适合手动安装自用，
+> 安装时飞牛会提示「未经验证的应用，存在安全风险」，确认即可。上架应用中心需要开发者证书签名的包，
+> 签名的具体步骤见「五、常用命令」。
+> 由于未签名，个别版本的系统可能拒绝安装，此时请用「应用中心 → 手动安装」或 `appcenter-cli install-fpk`。
+
 ### 方式 A：应用中心手动安装
 
 打开飞牛「应用中心 → 手动安装」，选择 `.fpk` 文件。安装向导里可以填写对外访问地址
@@ -100,11 +105,12 @@ rustdesk-server-fpk/
 │   ├── fetch_bins.py        # 下载官方 Release
 │   ├── build.py             # 组装 build/x86 与 build/arm
 │   ├── deploy.py            # 打包 + 上传 + 安装到测试设备
-│   ├── make_icons.py        # 生成图标
-│   └── mock_render.py       # 用真实数据渲染管理页做 UI 校验
+│   └── make_icons.py        # 生成图标
 ├── docs/
 │   ├── feasibility-zh.md    # 可行性分析与实测记录
+│   ├── forum-post-zh.md     # 飞牛论坛发布稿（含更新日志）
 │   └── images/              # 管理页截图
+├── _verify/                 # 本地校验脚本与临时截图（不入库）
 ├── build/                   # 组装产物（fnpack 工程目录，不入库）
 └── dist/                    # 最终 .fpk（不入库，见 Releases）
 ```
@@ -131,9 +137,16 @@ python scripts/fetch_bins.py
 python scripts/build.py --arch all
 
 # 3. 在装有 fnpack 的机器上打包
+#    注意：fnpack 1.3.4 起默认使用开发者证书签名，未配置证书会直接报错。
+#    正式分发 / 上架应用中心应先导入证书：
+#      fnpack cert import -c <证书文件> -k <私钥文件>
+#      fnpack cert status
+#    仅本地调试才用 --nosign，产物只能手动安装，飞牛会提示「接受签名风险」。
 fnpack build --directory build/x86     # -> rustdesk-server.fpk
 fnpack build --directory build/arm
-# 没有配置开发者证书时，本地调试可加 --nosign（飞牛会提示接受签名风险）
+
+# 本地调试（未签名，仅手动安装）
+fnpack build --directory build/x86 --nosign
 
 # 4. 一键部署到测试设备（需本机能 ssh 到设备）
 export NAS_HOST=192.168.1.10      # 换成你的飞牛设备地址
@@ -155,7 +168,7 @@ appcenter-cli list | grep rustdesk
 统一网关入口：`https://<nas>/app/rustdesk-server`（仅管理员可见）
 
 - 服务状态（hbbs / hbbr 运行时长、版本）
-- 服务器公钥（一键复制），并显示 Key 来源（自动生成 / 手动公钥 / 手动私钥）
+- 服务器公钥（一键复制），并显示 Key 来源（自动生成 / 已更换）
 - **服务器地址**：默认取「当前访问的域名」（即你在浏览器里登录 NAS 用的地址），
   也可手动改成任意域名/IP；改动后可「保存为默认地址」写入 `PUBLIC_HOST`，
   下次打开自动用它。下方 chips 可一键切到 IPv4 / IPv6。
