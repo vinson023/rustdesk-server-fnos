@@ -6,7 +6,7 @@
 
 - 应用包名：`rustdesk-server`
 - 上游版本：`1.1.16`（官方静态二进制，未修改、未重编译）
-- 架构：`x86`（amd64）× `arm`（arm64 + armv7）
+- 架构：`x86_64`（amd64）与 `ARM`（arm64 + armv7）合并在**单一安装包**内，运行时按 CPU 自动选择
 - 权限：`run-as=package`，专用用户 `rustdesk`，**不需要 root**
 - 运行时依赖：**无**。hbbs/hbbr 是静态二进制；管理页只用 fnOS 自带的 `python3`，无需安装任何额外应用
 - 入口：统一网关 `/app/rustdesk-server`（复用 NAS 域名 + 登录态）
@@ -50,12 +50,11 @@
 
 ## 三、安装
 
-到 [Releases](../../releases) 下载与设备架构匹配的安装包：
-**x86 设备** → `rustdesk-server-x86.fpk`；**ARM 设备** → `rustdesk-server-arm.fpk`（内含 arm64 与 armv7，运行时自动选择）。
+到 [Releases](../../releases) 下载 **`rustdesk-server.fpk`** 即可，一个包同时支持 x86_64 与 ARM（内含 amd64 / arm64 / armv7 三套二进制，运行时自动选择）。
 
 > 说明：自 v1.1.16-19 起，Releases 里的包使用**开发者证书签名**（包内含 `META-INF/signature.json`、
 > `META-INF/checksums.json` 与 `META-INF/developer.crt`），安装时不再提示「未经验证的应用」。
-> 更早的 v1.1.16-18 及以前为未签名包。本地调试仍可用 `fnpack build --nosign`，签名的具体步骤见「五、常用命令」。
+> 更早的 v1.1.16-18 及以前为未签名包；v1.1.16-20 起 x86 与 ARM 合并为单一安装包。本地调试仍可用 `fnpack build --nosign`，签名的具体步骤见「五、常用命令」。
 
 ### 方式 A：应用中心手动安装
 
@@ -73,7 +72,7 @@ wizard_relay_host=
 wizard_always_relay=false
 EOF
 
-appcenter-cli install-fpk rustdesk-server-x86.fpk --env config.env
+appcenter-cli install-fpk rustdesk-server.fpk --env config.env
 appcenter-cli start rustdesk-server
 appcenter-cli list | grep rustdesk
 ```
@@ -90,7 +89,7 @@ appcenter-cli list | grep rustdesk
 ```
 rustdesk-server-fpk/
 ├── pkg/                     # fnpack 工程源（不含二进制）
-│   ├── manifest             # platform 由构建脚本改写
+│   ├── manifest             # platform 由构建脚本改写为 all
 │   ├── ICON.PNG / ICON_256.PNG
 │   ├── LICENSE              # AGPL-3.0 全文
 │   ├── config/{privilege,resource}
@@ -102,7 +101,7 @@ rustdesk-server-fpk/
 ├── vendor/{amd64,arm64,armv7}/   # 官方二进制（fetch_bins.py 下载）
 ├── scripts/
 │   ├── fetch_bins.py        # 下载官方 Release
-│   ├── build.py             # 组装 build/x86 与 build/arm
+│   ├── build.py             # 组装 build/all（单一包：amd64 + arm64 + armv7）
 │   ├── deploy.py            # 打包 + 上传 + 安装到测试设备
 │   └── make_icons.py        # 生成图标
 ├── docs/
@@ -132,8 +131,8 @@ rustdesk-server-fpk/
 # 1. 拉取官方二进制（amd64 + arm64 + armv7）
 python scripts/fetch_bins.py
 
-# 2. 组装两个架构的 fnpack 工程
-python scripts/build.py --arch all
+# 2. 组装单一 fnpack 工程（build/all，含 amd64 + arm64 + armv7）
+python scripts/build.py
 
 # 3. 在装有 fnpack 的机器上打包
 #    注意：fnpack 1.3.4 起默认使用开发者证书签名，未配置证书会直接报错。
@@ -141,17 +140,16 @@ python scripts/build.py --arch all
 #      fnpack cert import -c <证书文件> -k <私钥文件>
 #      fnpack cert status
 #    仅本地调试才用 --nosign，产物只能手动安装，飞牛会提示「接受签名风险」。
-fnpack build --directory build/x86     # -> rustdesk-server.fpk
-fnpack build --directory build/arm
+fnpack build --directory build/all     # -> rustdesk-server.fpk
 
 # 本地调试（未签名，仅手动安装）
-fnpack build --directory build/x86 --nosign
+fnpack build --directory build/all --nosign
 
 # 4. 一键部署到测试设备（需本机能 ssh 到设备）
 export NAS_HOST=192.168.1.10      # 换成你的飞牛设备地址
 export NAS_USER=root
 export NAS_PASS=your-password     # 用 OpenSSH + 公钥登录时可省略
-python scripts/deploy.py --arch x86
+python scripts/deploy.py
 ```
 
 设备端操作：

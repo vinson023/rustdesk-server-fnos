@@ -94,15 +94,18 @@ Docker 镜像 `rustdesk/rustdesk-server` 与 `rustdesk-server-s6` 均为多架�
 - 安装后布局固定：`/var/apps/{appname}/` 下 `target`(程序) / `etc`(配置) / `var`(持久数据) / `tmp` / `home` / `shares` / `cmd` / `wizard`，均为软链到 `/vol{n}/@app*`。
 - 生命周期脚本 9 个：`install_init/_callback`、`main(start|stop|status)`、`upgrade_init/_callback`、`uninstall_init/_callback`、`config_init/_callback`；退出码 `0=成功/运行中`、`1=失败`、`3=未运行`。
 
-### 3.2 架构声明（决定「必须出两个包」）
+### 3.2 架构声明（单包 `platform=all`）
 
-文档明确规定：
+文档与 FAQ 对 `platform=all` 的口径：
 
-> `platform`：`x86` 支持 x86 设备；`arm` 支持 ARM 设备；`all` 同时支持两者，**仅当应用包不包含特定架构二进制时使用**。
+> `all` 同时支持 x86_64 和 aarch64 设备；不会自动让应用兼容两种架构，原生应用需自行提供两套产物并在运行时选择。
+> 同时包含两种架构产物会增大安装包，官方建议可分开打包；如合并则需在两种架构上分别验证。
 
-我们的包内含 `hbbs`/`hbbr` 原生二进制 → **不能用 `platform=all`**，必须分别构建 `platform=x86` 与 `platform=arm` 两个 FPK（同一套源码，构建脚本切换二进制与 manifest 字段）。
+因此改为**单一安装包**：
 
-> 补充技巧：`platform=arm` 的包内可同时放 `arm64` 与 `armv7` 两套二进制，`cmd/main` 里按 `uname -m` 选择，兼容老 ARM 机型。
+- `manifest` 写 `platform = all`
+- `app/server/bin/` 内同时放 `amd64`、`arm64`、`armv7` 三套官方二进制
+- `cmd/main` 的 `detect_arch()` 按 `uname -m` 选择对应目录，找不到时报错提示
 
 ### 3.3 端口模型（最大约束）
 
@@ -168,11 +171,10 @@ Docker 镜像 `rustdesk/rustdesk-server` 与 `rustdesk-server-s6` 均为多架�
 
 ### 5.1 交付形态
 
-两个 FPK，同一套源码：
+单一下载文件，同一套源码：
 
 ```
-rustdesk-server-x86.fpk   # manifest: platform=x86，内含 bin/amd64/*
-rustdesk-server-arm.fpk   # manifest: platform=arm，内含 bin/arm64/* + bin/armv7/*
+rustdesk-server.fpk   # manifest: platform=all，内含 bin/{amd64,arm64,armv7}/*
 ```
 
 ### 5.2 包内结构
@@ -214,7 +216,7 @@ version               = 1.1.16-1
 display_name          = RustDesk Server
 desc                  = 自建 RustDesk 远程桌面服务器（ID/中继）。装完即用，内置管理页可查看密钥、在线设备与连接自检。
 source                = thirdparty
-platform              = x86          # arm 包为 arm
+platform              = all          # 内含 amd64 / arm64 / armv7
 maintainer            = <你>
 distributor           = <你>
 os_min_version        = 1.1.3100     # 统一网关最低要求
@@ -282,13 +284,11 @@ curl -LO .../rustdesk-server-linux-amd64.zip
 curl -LO .../rustdesk-server-linux-arm64v8.zip
 curl -LO .../rustdesk-server-linux-armv7.zip
 
-# 2) 组装两个包目录（复用同一份 manifest 模板，仅替换 platform 与 bin/）
-python scripts/build.py --arch x86   # → app/server/bin/amd64/*，manifest platform=x86
-python scripts/build.py --arch arm   # → app/server/bin/{arm64,armv7}/*，manifest platform=arm
+# 2) 组装单一包目录（platform=all，三套二进制）
+python scripts/build.py              # → build/all，app/server/bin/{amd64,arm64,armv7}/*
 
 # 3) fnpack 打包（本地无 fnpack 时，ssh 到测试机打包后取回）
-fnpack build --directory build/x86   # → rustdesk-server-x86.fpk
-fnpack build --directory build/arm   # → rustdesk-server-arm.fpk
+fnpack build --directory build/all   # → rustdesk-server.fpk
 ```
 
 > 本机（Windows）没有 fnpack，但官方提供 `fnpack-1.2.3-windows-amd64`；测试机上已有 `fnpack 1.2.4`。两条路都可用。
@@ -381,8 +381,7 @@ fnpack build --directory build/arm   # → rustdesk-server-arm.fpk
 | 产物 | 路径 | 说明 |
 |---|---|---|
 | 工程源码 | `rustdesk-server-fpk/` | fnpack 工程 + 构建/部署脚本 + 管理页 |
-| x86 安装包 | `rustdesk-server-fpk/dist/rustdesk-server-x86.fpk` | 6.2 MB，内含 amd64 三件套 |
-| arm 安装包 | `rustdesk-server-fpk/dist/rustdesk-server-arm.fpk` | 11.4 MB，内含 arm64 + armv7 两套 |
+| 安装包（全架构） | `rustdesk-server-fpk/dist/rustdesk-server.fpk` | 约 17.6 MB，内含 amd64 + arm64 + armv7 三套 |
 | 管理页 | `pkg/app/ui/index.html` + `pkg/app/server/ui_server.py` | 纯标准库 Python 后端，无第三方依赖 |
 
 ### 11.2 双栈实现要点

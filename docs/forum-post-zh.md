@@ -22,7 +22,7 @@
 
 **下载方式**：GitHub Release 主链接 + 国内网盘备用（论坛用户访问 GitHub 可能较慢，建议同时上传蓝奏云或 123 云盘）
 
-**当前版本**：`v1.1.16-19`（x86 / ARM 双包，正文与更新日志均按此版本）
+**当前版本**：`v1.1.16-20`（x86 / ARM 通用单包，正文与更新日志均按此版本）
 
 ---
 
@@ -50,7 +50,7 @@ RustDesk 是开源的替代方案，可以完全自建，但官方只提供二�
 【这个应用做了什么】
 
 · 原生应用，不是 Docker。直接调用官方静态二进制，没有容器层
-· x86 与 ARM 双架构安装包，ARM 包里同时带了 arm64 和 armv7，会自动选
+· 一个安装包同时支持 x86 与 ARM（内含 amd64 / arm64 / armv7 三套二进制，会自动选）
 · IPv4 / IPv6 双栈，五个端口两种协议同时可用
 · 以专用普通用户运行，不需要 root 权限
 · 没有任何额外运行时依赖，不用先装 Python 之类的东西
@@ -74,7 +74,7 @@ RustDesk 是开源的替代方案，可以完全自建，但官方只提供二�
 
 打开飞牛的「应用中心 → 手动安装」，选择下载好的 .fpk 文件，下一步、下一步即可。
 
-x86 设备下 x86 包，ARM 设备下 arm 包，别装错了。
+不分架构，直接下 `rustdesk-server.fpk` 一个包，x86 和 ARM 机器都能装。
 安装向导里可以填对外访问地址，不确定就留空，装完在管理页里改。
 
 
@@ -156,8 +156,9 @@ A：不是。这是社区第三方打包，和飞牛官方、RustDesk 官方都�
 
 【更新日志】
 
-v1.1.16-19（相对 v1.1.16-6 的合并更新）
+v1.1.16-20（相对 v1.1.16-6 的合并更新）
 · 使用开发者证书签名，安装时不再提示「未经验证的应用」，可直接通过系统安全校验
+· x86 与 ARM 合并为单一安装包 `rustdesk-server.fpk`，按设备 CPU 自动选择对应二进制
 · 安装体积减少约 777MB：不再依赖 python312 应用，改用系统自带 python3
 · 已注册设备可直接在表格里改备注（存在 etc/peer-notes.json，升级重装不丢），并显示最近连接 IP
 · 修复重装 / 恢复安装后服务器 Key、ID 端口、中继端口被重置为默认值的问题
@@ -187,7 +188,7 @@ v1.1.16-1
 【开源与许可】
 
 项目地址：https://github.com/vinson023/rustdesk-server-fnos
-下载地址：https://github.com/vinson023/rustdesk-server-fnos/releases/tag/v1.1.16-19
+下载地址：https://github.com/vinson023/rustdesk-server-fnos/releases/tag/v1.1.16-20
 （想拿最新版可以直接进 releases 列表：https://github.com/vinson023/rustdesk-server-fnos/releases ）
 
 代码和打包脚本都开源。上游 hbbs / hbbr 使用 AGPL-3.0 许可，

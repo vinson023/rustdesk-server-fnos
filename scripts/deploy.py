@@ -8,7 +8,7 @@
     export NAS_USER=root
     export NAS_PASS=your-password
     export NAS_HOSTKEY="$(ssh-keyscan -t ed25519 192.168.1.10 2>/dev/null | ssh-keygen -lf -)"  # 可选
-    python scripts/deploy.py --arch x86
+    python scripts/deploy.py
 
 不设置 NAS_HOSTKEY 时：使用 plink 需要先手动连接一次以缓存主机指纹；
 使用 OpenSSH 则依赖 `~/.ssh/known_hosts`（脚本带 accept-new，首次会自动记录）。
@@ -62,7 +62,6 @@ def ssh_argv(exe, putty, host, user, pwd, hostkey):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arch", choices=["x86", "arm"], default="x86")
     ap.add_argument("--no-start", action="store_true")
     args = ap.parse_args()
 
@@ -76,17 +75,16 @@ def main():
         raise SystemExit("使用 plink 时必须设置 NAS_PASS")
     ssh = ssh_argv(exe, putty, host, user, pwd, hostkey)
 
-    subprocess.run([sys.executable, os.path.join(BASE, "scripts", "build.py"),
-                    "--arch", args.arch], check=True)
+    subprocess.run([sys.executable, os.path.join(BASE, "scripts", "build.py")], check=True)
 
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        tf.add(os.path.join(BUILD, args.arch), arcname=args.arch)
+        tf.add(os.path.join(BUILD, "all"), arcname="all")
     payload = buf.getvalue()
 
     subprocess.run(ssh + [
-        "rm -rf %s; mkdir -p %s && tar xzf - -C %s && cd %s/%s && chmod +x cmd/* && fnpack build --nosign"
-        % (REMOTE_DIR, REMOTE_DIR, REMOTE_DIR, REMOTE_DIR, args.arch)
+        "rm -rf %s; mkdir -p %s && tar xzf - -C %s && cd %s/all && chmod +x cmd/* && fnpack build --nosign"
+        % (REMOTE_DIR, REMOTE_DIR, REMOTE_DIR, REMOTE_DIR)
     ], input=payload, check=True)
 
     steps = [
@@ -96,7 +94,7 @@ def main():
         "appcenter-cli stop rustdesk-server >/dev/null 2>&1 || true",
         "appcenter-cli uninstall rustdesk-server >/dev/null 2>&1 || true",
         "sleep 1",
-        "appcenter-cli install-fpk %s/%s/%s --env %s" % (REMOTE_DIR, args.arch, FPK, ENV_FILE),
+        "appcenter-cli install-fpk %s/all/%s --env %s" % (REMOTE_DIR, FPK, ENV_FILE),
     ]
     if not args.no_start:
         # 安装后应用中心可能已自动拉起；重复 start 报 10500 属正常，以实际进程为准
@@ -108,8 +106,8 @@ def main():
     subprocess.run(ssh + [" ; ".join(steps)], check=True)
 
     os.makedirs(DIST, exist_ok=True)
-    local = os.path.join(DIST, "rustdesk-server-%s.fpk" % args.arch)
-    remote = "%s/%s/%s" % (REMOTE_DIR, args.arch, FPK)
+    local = os.path.join(DIST, FPK)
+    remote = "%s/all/%s" % (REMOTE_DIR, FPK)
     if shutil.which("pscp") and putty:
         subprocess.run(["pscp", "-batch"] + (["-hostkey", hostkey] if hostkey else [])
                        + ["-pw", pwd, "%s@%s:%s" % (user, host, remote), local], check=True)
