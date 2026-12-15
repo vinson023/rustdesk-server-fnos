@@ -53,10 +53,9 @@
 到 [Releases](../../releases) 下载与设备架构匹配的安装包：
 **x86 设备** → `rustdesk-server-x86.fpk`；**ARM 设备** → `rustdesk-server-arm.fpk`（内含 arm64 与 armv7，运行时自动选择）。
 
-> 说明：Releases 里的包是用 `fnpack build --nosign` 构建的**未签名包**，适合手动安装自用，
-> 安装时飞牛会提示「未经验证的应用，存在安全风险」，确认即可。上架应用中心需要开发者证书签名的包，
-> 签名的具体步骤见「五、常用命令」。
-> 由于未签名，个别版本的系统可能拒绝安装，此时请用「应用中心 → 手动安装」或 `appcenter-cli install-fpk`。
+> 说明：自 v1.1.16-19 起，Releases 里的包使用**开发者证书签名**（包内含 `META-INF/signature.json`、
+> `META-INF/checksums.json` 与 `META-INF/developer.crt`），安装时不再提示「未经验证的应用」。
+> 更早的 v1.1.16-18 及以前为未签名包。本地调试仍可用 `fnpack build --nosign`，签名的具体步骤见「五、常用命令」。
 
 ### 方式 A：应用中心手动安装
 

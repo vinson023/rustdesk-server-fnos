@@ -1,5 +1,5 @@
 appname               = rustdesk-server
-version               = 1.1.16-18
+version               = 1.1.16-19
 display_name          = RustDesk Server
 desc                  = 自建 RustDesk 远程桌面服务器（ID / 中继）。<br>基于官方 OSS 版 hbbs + hbbr，静态二进制免依赖；内置管理页可查看服务器公钥、IPv4/IPv6 接入地址、在线设备，并一键做端口连通自检。
 source                = thirdparty
@@ -14,4 +14,4 @@ desktop_applaunchname = rustdesk-server.main
 ctl_stop              = true
 checkport             = false
 disable_authorization_path = true
-changelog             = 1.1.16-18 修复重装 / 恢复安装会把服务器 Key、ID 端口与中继端口重置为默认值的问题；不再声明无用的共享目录；修正配置向导里「生成新密钥对」的位置提示。
+changelog             = 1.1.16-19 使用开发者证书签名的正式安装包，功能与 1.1.16-18 一致。

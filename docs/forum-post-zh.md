@@ -22,7 +22,7 @@
 
 **下载方式**：GitHub Release 主链接 + 国内网盘备用（论坛用户访问 GitHub 可能较慢，建议同时上传蓝奏云或 123 云盘）
 
-**当前版本**：`v1.1.16-18`（x86 / ARM 双包，正文与更新日志均按此版本）
+**当前版本**：`v1.1.16-19`（x86 / ARM 双包，正文与更新日志均按此版本）
 
 ---
 
@@ -156,7 +156,8 @@ A：不是。这是社区第三方打包，和飞牛官方、RustDesk 官方都�
 
 【更新日志】
 
-v1.1.16-18（相对 v1.1.16-6 的合并更新）
+v1.1.16-19（相对 v1.1.16-6 的合并更新）
+· 使用开发者证书签名，安装时不再提示「未经验证的应用」，可直接通过系统安全校验
 · 安装体积减少约 777MB：不再依赖 python312 应用，改用系统自带 python3
 · 已注册设备可直接在表格里改备注（存在 etc/peer-notes.json，升级重装不丢），并显示最近连接 IP
 · 修复重装 / 恢复安装后服务器 Key、ID 端口、中继端口被重置为默认值的问题
@@ -186,7 +187,7 @@ v1.1.16-1
 【开源与许可】
 
 项目地址：https://github.com/vinson023/rustdesk-server-fnos
-下载地址：https://github.com/vinson023/rustdesk-server-fnos/releases/tag/v1.1.16-18
+下载地址：https://github.com/vinson023/rustdesk-server-fnos/releases/tag/v1.1.16-19
 （想拿最新版可以直接进 releases 列表：https://github.com/vinson023/rustdesk-server-fnos/releases ）
 
 代码和打包脚本都开源。上游 hbbs / hbbr 使用 AGPL-3.0 许可，
