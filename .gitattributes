@@ -1,0 +1,7 @@
+# 生命周期脚本由设备上的 bash 执行，必须保持 LF：CRLF 会让 shebang 与每条命令
+# 带上 \r，在 Linux 上直接报 "bad interpreter" / "$'\r': command not found"。
+# 仓库配置了 core.autocrlf=true 时，Windows 检出会把这些文件转成 CRLF，故显式锁定。
+pkg/cmd/* text eol=lf
+*.sh text eol=lf
+pkg/config/* text eol=lf
+pkg/wizard/* text eol=lf
