@@ -5,3 +5,5 @@ pkg/cmd/* text eol=lf
 *.sh text eol=lf
 pkg/config/* text eol=lf
 pkg/wizard/* text eol=lf
+.gitattributes text eol=lf
+.gitignore text eol=lf
