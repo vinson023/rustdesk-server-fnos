@@ -92,7 +92,7 @@ def main():
     steps = [
         "printf 'wizard_public_host=\\nwizard_ipv6_enable=true\\nwizard_relay_host=\\n"
         "wizard_always_relay=false\\nwizard_hbbs_port=21116\\nwizard_hbbr_port=21117\\n"
-        "wizard_key=\\n' > %s" % ENV_FILE,
+        "' > %s" % ENV_FILE,
         "appcenter-cli stop rustdesk-server >/dev/null 2>&1 || true",
         "appcenter-cli uninstall rustdesk-server >/dev/null 2>&1 || true",
         "sleep 1",

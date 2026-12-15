@@ -1,5 +1,10 @@
 #!/bin/bash
 # 安装完成后执行：创建运行时目录、写入向导配置、修正属主。
+#
+# 数据保留策略：本脚本只「补齐缺失项」，不覆盖 settings.env 里已有的值。
+# 卸载不会删除 ${TRIM_PKGETC}，因此重装 / 恢复安装后，管理页里改过的 Key、
+# 端口、中继地址都会原样保留。要改这些值请用「应用设置」中的配置向导
+# （config_callback）或管理页，那两处是显式保存语义。
 set -u
 
 APPNAME="${TRIM_APPNAME:-rustdesk-server}"
@@ -12,11 +17,7 @@ SETTINGS="${ETC_DIR}/settings.env"
 OWNER="${TRIM_USERNAME:-rustdesk}:${TRIM_GROUPNAME:-rustdesk}"
 
 sanitize() { printf '%s' "${1:-}" | tr -d '\r\n' | tr -cd 'A-Za-z0-9.:_/ []-' | tr -d ' '; }
-sanitize_key() {
-    local v
-    v="$(printf '%s' "${1:-}" | tr -d '\r' | grep -m1 . 2>/dev/null || true)"
-    printf '%s' "$v" | tr -cd 'A-Za-z0-9+/=:_-'
-}
+clean() { printf '%s' "${1:-}" | tr -d '\r\n'; }
 valid_port() {
     case "${1:-}" in
         ''|*[!0-9]*) return 1 ;;
@@ -33,25 +34,62 @@ as_bool() {
     esac
 }
 
+old_value() { sed -n "s/^$1=//p" "$SETTINGS" 2>/dev/null | head -n 1 | tr -d '\r'; }
+# 已有值优先，缺失或为空才回退到向导值 / 默认值。$1=键名 $2=回退值
+pick() {
+    local cur
+    cur="$(old_value "$1")"
+    if [ -n "$cur" ]; then printf '%s' "$cur"; else printf '%s' "${2:-}"; fi
+}
+
 FAILMSG="${TRIM_TEMP_LOGFILE:-/dev/stderr}"
 
 mkdir -p "${VAR_DIR}/data" "${VAR_DIR}/run" "${VAR_DIR}/logs" "${TMP_DIR}" "${HOME_DIR}" 2>/dev/null \
     || { echo "无法创建应用数据目录 ${VAR_DIR}" > "$FAILMSG"; exit 1; }
 
+PREV_EXISTED=0
+[ -s "$SETTINGS" ] && PREV_EXISTED=1
+
+OUT_PUBLIC_HOST="$(sanitize "$(pick PUBLIC_HOST "$(sanitize "${wizard_public_host:-}")")")"
+OUT_RELAY_HOST="$(sanitize "$(pick RELAY_HOST "$(sanitize "${wizard_relay_host:-}")")")"
+OUT_ALWAYS_RELAY="$(as_bool "$(pick ALWAYS_RELAY "$(as_bool "${wizard_always_relay:-false}")")")"
+OUT_IPV6_ENABLE="$(as_bool "$(pick IPV6_ENABLE "$(as_bool "${wizard_ipv6_enable:-true}")")")"
+OUT_SERVER_KEY="$(clean "$(pick SERVER_KEY "")")"
+OUT_HBBS_PORT="$(normalize_port "$(clean "$(pick HBBS_PORT 21116)")" 21116)"
+OUT_HBBR_PORT="$(normalize_port "$(clean "$(pick HBBR_PORT 21117)")" 21117)"
+
+# 先写临时文件再原子替换，避免中途失败把原有配置截断。
+TMP_SETTINGS="${SETTINGS}.tmp.$$"
 {
-    echo "# 由飞牛应用安装向导生成；如需修改请使用「应用设置」中的配置向导"
-    echo "PUBLIC_HOST=$(sanitize "${wizard_public_host:-}")"
-    echo "RELAY_HOST=$(sanitize "${wizard_relay_host:-}")"
-    echo "ALWAYS_RELAY=$(as_bool "${wizard_always_relay:-false}")"
-    echo "IPV6_ENABLE=$(as_bool "${wizard_ipv6_enable:-true}")"
-    echo "SERVER_KEY=$(sanitize_key "${wizard_key:-}")"
-    echo "HBBS_PORT=$(normalize_port "${wizard_hbbs_port:-}" 21116)"
-    echo "HBBR_PORT=$(normalize_port "${wizard_hbbr_port:-}" 21117)"
-} > "$SETTINGS" || { echo "无法写入配置文件 ${SETTINGS}" > "$FAILMSG"; exit 1; }
+    echo "# 由飞牛应用安装 / 配置向导与管理页共同维护；以最后一次修改为准"
+    echo "PUBLIC_HOST=${OUT_PUBLIC_HOST}"
+    echo "RELAY_HOST=${OUT_RELAY_HOST}"
+    echo "ALWAYS_RELAY=${OUT_ALWAYS_RELAY}"
+    echo "IPV6_ENABLE=${OUT_IPV6_ENABLE}"
+    echo "SERVER_KEY=${OUT_SERVER_KEY}"
+    echo "HBBS_PORT=${OUT_HBBS_PORT}"
+    echo "HBBR_PORT=${OUT_HBBR_PORT}"
+} > "$TMP_SETTINGS" 2>/dev/null || {
+    rm -f "$TMP_SETTINGS" 2>/dev/null
+    echo "无法写入配置文件 ${SETTINGS}" > "$FAILMSG"
+    exit 1
+}
+chmod 600 "$TMP_SETTINGS" 2>/dev/null || true
+mv -f "$TMP_SETTINGS" "$SETTINGS" 2>/dev/null || {
+    rm -f "$TMP_SETTINGS" 2>/dev/null
+    echo "无法替换配置文件 ${SETTINGS}" > "$FAILMSG"
+    exit 1
+}
 
 chown -R "$OWNER" "$VAR_DIR" "$ETC_DIR" "$TMP_DIR" "$HOME_DIR" 2>/dev/null || true
 chmod 700 "${VAR_DIR}/data" "${VAR_DIR}/run" 2>/dev/null || true
 chmod 600 "$SETTINGS" 2>/dev/null || true
 
-echo "$(date '+%Y-%m-%d %H:%M:%S') - install_callback: 初始化完成 -> ${VAR_DIR}" >> "${VAR_DIR}/logs/lifecycle.log"
+if [ "$PREV_EXISTED" = "1" ]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - install_callback: 保留已有配置（Key/端口/地址） -> ${SETTINGS}" \
+        >> "${VAR_DIR}/logs/lifecycle.log" 2>/dev/null
+else
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - install_callback: 初始化完成 -> ${VAR_DIR}" \
+        >> "${VAR_DIR}/logs/lifecycle.log" 2>/dev/null
+fi
 exit 0

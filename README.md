@@ -117,7 +117,7 @@ rustdesk-server-fpk/
 │   ├── server/{bin/{amd64|arm64|armv7}/,ui_server.py}
 │   ├── ui/{config,index.html,images/}
 │   └── app.sock             # 网关 Socket
-├── etc/settings.env         # 向导写入的配置
+├── etc/settings.env         # 配置（向导与管理页共用，重装不重置）
 └── var/{data,logs,run}      # data: 密钥 + 设备库（升级/重装不丢）
 ```
 
@@ -185,6 +185,9 @@ appcenter-cli list | grep rustdesk
   原 Key 文件 `data/id_ed25519` 不会被覆盖，确需还原时编辑 `etc/settings.env` 去掉 `SERVER_KEY` 一行再重启服务。
 - Key 不是每次重装都重新生成：只有应用数据目录的 `data/id_ed25519` 不存在时才会生成一次，
   升级、卸载重装都会沿用（`uninstall_callback` 不删 `data`）。删掉该目录或换机迁移没带 `data` 才会换 Key。
+- **重装 / 恢复安装不会重置配置**：`install_callback` 只补齐 `etc/settings.env` 里缺失的项，
+  已有值一律保留，因此管理页里改过的 Key、ID / 中继端口、中继地址，卸载重装后仍然有效。
+  要改这些值请走「应用设置」里的配置向导或管理页（这两处是显式保存）。
 - 「仅保存」只写配置、不重启服务，当前 hbbs 仍在用旧 Key，页面会提示需要「保存并重启」才生效。
 - 配置写在 `etc/settings.env`，权限 `0600`。Key 属于敏感信息，别公开分享。
 
@@ -200,7 +203,7 @@ appcenter-cli list | grep rustdesk
 
 1. **应用中心不覆盖同名同版本文件**：`appcenter-cli install-fpk` 对已安装的同名应用
    不会替换 `target/` 下的文件。开发迭代请用「卸载 → 安装」（`deploy.py` 已内置），
-   `@appdata` 下的密钥与设备库会保留。
+   `@appdata` 下的密钥、设备库与 `etc/settings.env` 都会保留（安装脚本只补齐缺失项）。
 2. **ARM 未做真机运行验证**：本环境无 ARM 设备、Docker 也未注册 binfmt，仅校验了
    ELF 架构（aarch64 / armhf，均静态链接）与包结构。首次上 ARM 机型请按「验收清单」跑一遍。
 3. **网关最终访问需登录态**：`/app/rustdesk-server` 由飞牛网关鉴权，命令行无法伪造
